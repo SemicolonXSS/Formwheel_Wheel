@@ -36,6 +36,8 @@
   const ROUNDS_MIN = 2, ROUNDS_MAX = 20;
   const WEIGHT_MIN = 1, WEIGHT_MAX = 10;
   const BORDER_WIDTH_MIN = 0, BORDER_WIDTH_MAX = 20;
+  const MAX_WEIGHT = 1000000;
+  const ENTRY_LIST_HEADER = "Formwheel Wheel\n";
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
   // ---------- i18n ----------
@@ -46,6 +48,10 @@
       subtitle: '<code>[어쩌고] [저쩌고]</code> 처럼 대괄호로 적으면 각각 개별 항목으로 들어가고, 대괄호 없이 줄바꿈만 해도 한 줄씩 항목으로 들어가요. <code>[항목-5]</code>처럼 "-" 뒤에 숫자만 쓰면 그 숫자가 초기 가중치(1~10)로 설정돼요. <code>[어쩌고-저쩌고]</code>처럼 "-" 뒤가 숫자가 아니면 그 부분은 note로 저장되어, 그 항목이 당첨된 뒤 팝업이 닫히면 하단에 작게 표시돼요.',
       itemListTitle: function (n) { return "항목 목록 (" + n + "개)"; },
       copyAll: "모두 복사", copied: "복사됨 ✓",
+      copyFailed: "복사하지 못했어요. 브라우저의 클립보드 설정을 확인해 주세요.",
+      importFailed: "돌림판 항목을 불러올 수 없어요.",
+      imageFailed: "이미지를 불러오지 못했어요.",
+      storageFailed: "기기에 저장하지 못했어요. 이 탭을 닫기 전에 항목을 복사해 주세요.",
       resetEffects: "효과 초기화", clearAll: "전체 삭제",
       newInputPlaceholder: "[어쩌고] [저쩌고]  또는  줄바꿈으로 한 줄씩",
       addBtn: "추가",
@@ -129,6 +135,10 @@
       subtitle: 'Write <code>[Option A] [Option B]</code> in brackets to add each as its own item, or just put one per line without brackets. Add <code>[Item-5]</code> ("-" followed by a number) to set that item\'s starting weight (1–10). If what follows "-" isn\'t a number, like <code>[Item-note]</code>, it\'s saved as a note that shows below the wheel after that item wins and the popup closes.',
       itemListTitle: function (n) { return "Items (" + n + ")"; },
       copyAll: "Copy All", copied: "Copied ✓",
+      copyFailed: "Copy failed. Check your browser clipboard settings.",
+      importFailed: "Could not load the wheel items.",
+      imageFailed: "Could not load the image.",
+      storageFailed: "Could not save on this device. Copy your items before closing this tab.",
       resetEffects: "Reset Effects", clearAll: "Clear All",
       newInputPlaceholder: "[Option A] [Option B]  or one per line",
       addBtn: "Add",
@@ -228,7 +238,6 @@
   let spinning = false;
   let currentRotation = 0;
   let lastWinner = null;
-  let copyFeedback = false;
 
   let winnerModalOpen = false;
   let confirmClearOpen = false;
@@ -257,13 +266,18 @@
   let audioCtx = null;
 
   // --- 링크 공유 / 가져오기 ---
-  let shareCopyFeedback = false;
   let importPendingPayload = null;
+  let statusMessage = "";
+  let entryDraft = "";
+  let editDraft = "";
+  let returnFocusId = "";
+  let statusTimeout;
+  const imageRequests = new Map();
 
   const root = document.getElementById("wheel-app");
 
   function uid() {
-    return "e" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    return globalThis.crypto?.randomUUID?.() || "e" + Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
   }
 
   function resetAuthForm() {
@@ -311,61 +325,110 @@
     return Math.min(max, Math.max(min, v));
   }
 
+  const shapes = ["circle", "square", "triangle", "diamond", "pentagon", "hexagon"];
+  const isColor = (value) => typeof value === "string" && /^#[a-f\d]{6}$/i.test(value);
+  const isImage = (value) => value === null || (typeof value === "string" &&
+    /^data:image\/(?:jpeg|png|gif|webp|avif);base64,[a-z\d+/]+=*$/i.test(value));
+  const oneOf = (...values) => (value) => values.includes(value);
+  const isBoolean = (value) => typeof value === "boolean";
+  const boundedNumber = (min, max, integer = false) => (value) =>
+    typeof value === "number" && Number.isFinite(value) && (!integer || Number.isInteger(value)) && value >= min && value <= max;
+  const styleRules = {
+    background: isColor, backgroundType: oneOf("color", "image"), backgroundImage: isImage,
+    hubType: oneOf("color", "rainbow", "image", "none"), hubColor: isColor, hubImage: isImage,
+    hubShape: oneOf(...shapes), wheelShape: oneOf(...shapes), wheelBorderColor: isColor,
+    wheelBorderWidth: boundedNumber(BORDER_WIDTH_MIN, BORDER_WIDTH_MAX, true),
+    sliceTextColor: isColor, sliceBorderColor: isColor,
+  };
+  const playRules = {
+    duration: boundedNumber(DURATION_MIN, DURATION_MAX), rounds: boundedNumber(ROUNDS_MIN, ROUNDS_MAX, true),
+    popupStyle: oneOf("gold", "bold", "minimal", "neon", "retro", "aurora", "paper", "royal", "diamond", "fire", "galaxy"),
+    popupFont: (value) => typeof value === "string" && Object.hasOwn(POPUP_FONTS, value),
+    effect: oneOf("none", "confetti", "fireworks", "sparkle", "hearts", "glitch", "snow", "balloons", "bubbles", "money", "lightning", "matrix"),
+    soundEffect: oneOf("classic", "arcade", "drumroll", "chime", "none"),
+    glitchColors: (value) => Array.isArray(value) && value.length === 4 && value.every(isColor),
+    neonColor: isColor, lightningColor: isColor, matrixColor: isColor, bubbleColor: isColor,
+    excludeMode: isBoolean, language: oneOf("ko", "en"),
+  };
+  function readSettings(value, rules) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    return Object.fromEntries(Object.entries(rules)
+      .filter(([key, valid]) => Object.hasOwn(value, key) && valid(value[key]))
+      .map(([key]) => [key, value[key]]));
+  }
+  function applySettings(patch) {
+    settings = {...settings, ...patch};
+    if (!settings.secretUnlocked) {
+      if (SECRET_POPUP_STYLES.includes(settings.popupStyle)) settings.popupStyle = DEFAULT_SETTINGS.popupStyle;
+      if (SECRET_EFFECTS.includes(settings.effect)) settings.effect = DEFAULT_SETTINGS.effect;
+    }
+  }
+  function readEntries(value) {
+    if (!Array.isArray(value)) return [];
+    const ids = new Set();
+    return value.flatMap((e) => {
+      if (!e || typeof e.label !== "string" || !e.label.trim()) return [];
+      let id = typeof e.id === "string" && /^[a-z\d_-]{1,100}$/i.test(e.id) && !ids.has(e.id) ? e.id : uid();
+      while (ids.has(id)) id = uid();
+      ids.add(id);
+      return [{
+        id,
+        label: e.label.trim(),
+        note: typeof e.note === "string" ? e.note : null,
+        weight: boundedNumber(1, MAX_WEIGHT)(e.weight) ? e.weight : 1,
+        color: isColor(e.color) ? e.color : null,
+        image: isImage(e.image) ? e.image : null,
+        excluded: e.excluded === true,
+      }];
+    });
+  }
   async function loadSettings() {
+    const res = await storageGet(SETTINGS_KEY, false);
+    if (!res?.value) return;
     try {
-      const res = await storageGet(SETTINGS_KEY, false);
-      if (res && res.value) {
-        const parsed = JSON.parse(res.value);
-        settings = { ...DEFAULT_SETTINGS, ...parsed };
-        // Migrate only legacy default dark colors; retain other custom colors/photos.
-        if (settings.backgroundType === "color" && settings.background?.toUpperCase() === "#1B1A2E") settings.background = DEFAULT_SETTINGS.background;
-        if (settings.wheelBorderColor?.toUpperCase() === "#242338") settings.wheelBorderColor = DEFAULT_SETTINGS.wheelBorderColor;
-      }
-    } catch (e) {
+      const parsed = JSON.parse(res.value);
+      applySettings(readSettings(parsed, {...styleRules, ...playRules, secretUnlocked: isBoolean}));
+      // Preserve the existing migration of legacy default colors.
+      if (settings.backgroundType === "color" && settings.background.toUpperCase() === "#1B1A2E") settings.background = DEFAULT_SETTINGS.background;
+      if (settings.wheelBorderColor.toUpperCase() === "#242338") settings.wheelBorderColor = DEFAULT_SETTINGS.wheelBorderColor;
+    } catch {
       settings = { ...DEFAULT_SETTINGS };
     }
   }
 
   async function saveSettings() {
-    try {
-      await storageSet(SETTINGS_KEY, JSON.stringify(settings), false);
-    } catch (e) {
-      console.error("설정 저장 실패", e);
-    }
+    if (!await storageSet(SETTINGS_KEY, JSON.stringify(settings), false)) showStatus(t("storageFailed"));
   }
 
   async function loadEntries() {
     try {
       const res = await storageGet(STORAGE_KEY, false);
-      if (res && res.value) entries = JSON.parse(res.value);
+      if (res && res.value) entries = readEntries(JSON.parse(res.value));
     } catch (e) {
       entries = [];
     }
   }
 
   async function saveEntries() {
-    try {
-      await storageSet(STORAGE_KEY, JSON.stringify(entries), false);
-    } catch (e) {
-      console.error("저장 실패", e);
-    }
+    if (!await storageSet(STORAGE_KEY, JSON.stringify(entries), false)) showStatus(t("storageFailed"));
   }
 
   async function loadHistory() {
     try {
       const res = await storageGet(HISTORY_KEY, false);
-      if (res && res.value) history = JSON.parse(res.value);
+      if (res?.value) {
+        const saved = JSON.parse(res.value);
+        if (Array.isArray(saved)) history = saved.filter((item) => item &&
+          typeof item.label === "string" && Number.isFinite(item.ts) &&
+          Number.isFinite(new Date(item.ts).getTime())).slice(0, 50);
+      }
     } catch (e) {
       history = [];
     }
   }
 
   async function saveHistory() {
-    try {
-      await storageSet(HISTORY_KEY, JSON.stringify(history), false);
-    } catch (e) {
-      console.error("히스토리 저장 실패", e);
-    }
+    if (!await storageSet(HISTORY_KEY, JSON.stringify(history), false)) showStatus(t("storageFailed"));
   }
 
   function recordHistory(label) {
@@ -422,7 +485,14 @@
   async function loadPresetsStore() {
     try {
       const res = await storageGet(PRESETS_KEY, true);
-      if (res && res.value) presetsStore = JSON.parse(res.value);
+      if (res?.value) {
+        const saved = JSON.parse(res.value);
+        if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+          presetsStore = Object.fromEntries(Object.entries(saved).filter(([, list]) => Array.isArray(list))
+            .map(([profile, list]) => [profile, list.filter((preset) => preset && typeof preset.id === "string" &&
+              /^[a-z\d_-]{1,100}$/i.test(preset.id) && typeof preset.name === "string" && Array.isArray(preset.entries))]));
+        }
+      }
     } catch (e) {
       presetsStore = {};
     }
@@ -461,7 +531,7 @@
   }
 
   async function saveCurrentPreset() {
-    if (entries.length === 0) return;
+    if (!entries.length || spinning) return;
     const name = presetNameInputValue.trim();
     if (!name) return;
     const list = presetsStore[currentUser ? currentUser.email : "__guest__"] || (presetsStore[currentUser ? currentUser.email : "__guest__"] = []);
@@ -483,23 +553,9 @@
     const list = presetsStore[currentUser ? currentUser.email : "__guest__"] || [];
     const preset = list.find((p) => p.id === id);
     if (!preset) return;
-    entries = JSON.parse(JSON.stringify(preset.entries));
-    const ps = preset.settings || {};
-    settings = {
-      ...settings,
-      background: ps.background !== undefined ? ps.background : settings.background,
-      backgroundType: ps.backgroundType !== undefined ? ps.backgroundType : settings.backgroundType,
-      backgroundImage: ps.backgroundImage !== undefined ? ps.backgroundImage : settings.backgroundImage,
-      hubType: ps.hubType !== undefined ? ps.hubType : settings.hubType,
-      hubColor: ps.hubColor !== undefined ? ps.hubColor : settings.hubColor,
-      hubImage: ps.hubImage !== undefined ? ps.hubImage : settings.hubImage,
-      hubShape: ps.hubShape !== undefined ? ps.hubShape : settings.hubShape,
-      wheelShape: ps.wheelShape !== undefined ? ps.wheelShape : settings.wheelShape,
-      wheelBorderColor: ps.wheelBorderColor !== undefined ? ps.wheelBorderColor : settings.wheelBorderColor,
-      wheelBorderWidth: ps.wheelBorderWidth !== undefined ? ps.wheelBorderWidth : settings.wheelBorderWidth,
-      sliceTextColor: ps.sliceTextColor !== undefined ? ps.sliceTextColor : settings.sliceTextColor,
-      sliceBorderColor: ps.sliceBorderColor !== undefined ? ps.sliceBorderColor : settings.sliceBorderColor,
-    };
+    entries = readEntries(preset.entries);
+    imageRequests.clear();
+    applySettings(readSettings(preset.settings, styleRules));
     currentRotation = 0;
     lastWinner = null;
     editingId = null;
@@ -574,62 +630,69 @@
 
   function updateEntry(id, label) {
     const e = entries.find((x) => x.id === id);
-    if (!e || !label.trim()) return;
+    if (spinning || !e || !label.trim()) return;
     e.label = label.trim();
+    returnFocusId = "wa-edit-" + id;
     editingId = null;
     saveEntries();
     render();
   }
 
   function deleteEntry(id) {
-    entries = entries.filter((x) => x.id !== id);
-    if (entries.length === 0) lastWinner = null;
+    if (spinning) return;
+    const index = entries.findIndex((entry) => entry.id === id);
+    if (index < 0) return;
+    entries.splice(index, 1);
+    imageRequests.delete(id);
+    if (lastWinner?.id === id) lastWinner = null;
+    if (editingId === id) editingId = null;
+    const next = entries[index] || entries[index - 1];
+    returnFocusId = next ? "wa-edit-" + next.id : "wa-new-input";
     saveEntries();
     render();
   }
 
-  // --- 항목 모두 복사: [항목-숫자] 문법을 그대로 써서 나중에 다시 붙여넣어도 가중치가 유지되게 구성 ---
   function entriesToText() {
-    return entries
-      .map((e) => ((e.weight && e.weight !== 1) ? (e.label + "-" + e.weight) : e.label))
-      .join("\n");
+    const values = entries.map(({label, note, weight}) => ({label, note: note || null, weight}));
+    const text = values.map(({label, weight}) => weight === 1 ? label : `${label}-${weight}`).join("\n");
+    const parsed = parseInputToLabels(text).map(parseEntryFromRaw);
+    if (JSON.stringify(parsed) === JSON.stringify(values)) return text;
+    return ENTRY_LIST_HEADER + JSON.stringify(values);
   }
 
-  function fallbackCopy(text) {
+  async function copyText(text) {
     try {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.left = "-9999px";
-      document.body.appendChild(ta);
-      ta.focus();
-      ta.select();
-      document.execCommand("copy");
-      document.body.removeChild(ta);
+      await navigator.clipboard.writeText(text);
       return true;
-    } catch (e) {
-      return false;
+    } catch {
+      const previous = document.activeElement;
+      const input = document.createElement("textarea");
+      input.value = text;
+      input.style.cssText = "position:fixed;left:-9999px";
+      document.body.appendChild(input);
+      try {
+        input.select();
+        return document.execCommand("copy");
+      } catch {
+        return false;
+      } finally {
+        input.remove();
+        previous?.focus({preventScroll:true});
+      }
     }
+  }
+
+  function showStatus(message) {
+    statusMessage = message;
+    const status = document.getElementById("wa-status");
+    if (status) status.textContent = message;
+    clearTimeout(statusTimeout);
+    if (message) statusTimeout = setTimeout(() => showStatus(""), 4500);
   }
 
   async function copyAllEntries() {
-    if (entries.length === 0) return;
-    const text = entriesToText();
-    let ok = false;
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(text);
-        ok = true;
-      }
-    } catch (e) {
-      ok = false;
-    }
-    if (!ok) ok = fallbackCopy(text);
-    if (ok) {
-      copyFeedback = true;
-      render();
-      setTimeout(() => { copyFeedback = false; render(); }, 1500);
-    }
+    if (!entries.length) return;
+    showStatus(await copyText(entriesToText()) ? t("copied") : t("copyFailed"));
   }
 
   // --- 전체 삭제 (인앱 확인창 사용: 일부 환경에서 window.confirm이 동작하지 않아 교체) ---
@@ -641,15 +704,21 @@
 
   function cancelClearAll() {
     confirmClearOpen = false;
+    returnFocusId = "wa-clear-btn";
+    checkForSharedWheelInUrl();
     render();
   }
 
   function confirmClearAll() {
     entries = [];
+    editingId = null;
+    imageRequests.clear();
+    returnFocusId = "wa-new-input";
     lastWinner = null;
     currentRotation = 0;
     confirmClearOpen = false;
     saveEntries();
+    checkForSharedWheelInUrl();
     render();
   }
 
@@ -658,8 +727,13 @@
     if (spinning) return;
     settings.duration = DEFAULT_SETTINGS.duration;
     settings.rounds = DEFAULT_SETTINGS.rounds;
-    settings.popupStyle = DEFAULT_SETTINGS.popupStyle;
-    settings.effect = DEFAULT_SETTINGS.effect;
+    Object.assign(settings, {
+      popupStyle: DEFAULT_SETTINGS.popupStyle, popupFont: DEFAULT_SETTINGS.popupFont,
+      effect: DEFAULT_SETTINGS.effect, soundEffect: DEFAULT_SETTINGS.soundEffect,
+      glitchColors: DEFAULT_SETTINGS.glitchColors.slice(), neonColor: DEFAULT_SETTINGS.neonColor,
+      lightningColor: DEFAULT_SETTINGS.lightningColor, matrixColor: DEFAULT_SETTINGS.matrixColor,
+      bubbleColor: DEFAULT_SETTINGS.bubbleColor,
+    });
     saveSettings();
     render();
   }
@@ -669,23 +743,37 @@
     if (!lastWinner) return;
     const id = lastWinner.id;
     entries = entries.filter((x) => x.id !== id);
+    imageRequests.delete(id);
+    if (editingId === id) editingId = null;
     lastWinner = null;
+    returnFocusId = entries.length ? "wa-spin-btn" : "wa-new-input";
     winnerModalOpen = false;
     stopEffect();
     saveEntries();
+    checkForSharedWheelInUrl();
     render();
   }
 
-  function updateDuration(raw) {
-    const v = clamp(parseFloat(raw), DURATION_MIN, DURATION_MAX);
-    settings.duration = Math.round(v * 10) / 10;
-    saveSettings();
+  function updateDuration(input) {
+    if (spinning) return;
+    const value = input.valueAsNumber;
+    if (Number.isFinite(value)) {
+      const v = clamp(value, DURATION_MIN, DURATION_MAX);
+      settings.duration = Math.round(v * 10) / 10;
+      saveSettings();
+    }
+    input.value = String(settings.duration);
   }
 
-  function updateRounds(raw) {
-    const v = clamp(parseInt(raw, 10), ROUNDS_MIN, ROUNDS_MAX);
-    settings.rounds = v;
-    saveSettings();
+  function updateRounds(input) {
+    if (spinning) return;
+    const value = input.valueAsNumber;
+    if (Number.isFinite(value)) {
+      const v = clamp(Math.trunc(value), ROUNDS_MIN, ROUNDS_MAX);
+      settings.rounds = v;
+      saveSettings();
+    }
+    input.value = String(settings.rounds);
   }
 
   function updatePopupStyle(val) {
@@ -767,8 +855,9 @@
 
   function updateWeight(id, raw) {
     const e = entries.find((x) => x.id === id);
-    if (!e) return;
-    e.weight = clamp(parseInt(raw, 10), WEIGHT_MIN, WEIGHT_MAX);
+    if (spinning || !e) return;
+    const value = parseInt(raw, 10);
+    if (Number.isFinite(value)) e.weight = clamp(value, WEIGHT_MIN, Math.max(e.weight, WEIGHT_MAX));
     saveEntries();
     render();
   }
@@ -788,33 +877,58 @@
     render();
   }
 
-  function updateBackgroundImage(file) {
+  function loadWheelImage(key, file, convert, apply) {
     if (spinning || !file) return;
-    const reader = new FileReader();
-    reader.onload = function (ev) {
-      const img = new Image();
-      img.onload = function () {
-        const maxW = 1600;
-        const scale = Math.min(1, maxW / img.width);
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement("canvas");
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0, w, h);
-        settings.backgroundImage = canvas.toDataURL("image/jpeg", 0.82);
-        saveSettings();
+    const request = {};
+    imageRequests.set(key, request);
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      URL.revokeObjectURL(url);
+      if (imageRequests.get(key) !== request) return;
+      imageRequests.delete(key);
+      try {
+        const data = convert(image);
+        apply(data);
         render();
-      };
-      img.onerror = function () { /* 이미지를 읽지 못하면 조용히 무시 */ };
-      img.src = ev.target.result;
+      } catch {
+        showStatus(t("imageFailed"));
+      }
     };
-    reader.readAsDataURL(file);
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      if (imageRequests.get(key) !== request) return;
+      imageRequests.delete(key);
+      showStatus(t("imageFailed"));
+    };
+    image.src = url;
+  }
+
+  function resizeImage(image, width, height, crop = false) {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (crop) {
+      const size = Math.min(image.naturalWidth, image.naturalHeight);
+      ctx.drawImage(image, (image.naturalWidth - size) / 2, (image.naturalHeight - size) / 2,
+        size, size, 0, 0, width, height);
+    } else {
+      ctx.drawImage(image, 0, 0, width, height);
+    }
+    return canvas.toDataURL("image/jpeg", 0.85);
+  }
+
+  function updateBackgroundImage(file) {
+    loadWheelImage("backgroundImage", file, (image) => {
+      const scale = Math.min(1, 1600 / Math.max(image.naturalWidth, image.naturalHeight));
+      return resizeImage(image, Math.max(1, Math.round(image.naturalWidth * scale)), Math.max(1, Math.round(image.naturalHeight * scale)));
+    }, (data) => { settings.backgroundImage = data; saveSettings(); });
   }
 
   function removeBackgroundImage() {
-    
+    if (spinning) return;
+    imageRequests.delete("backgroundImage");
     settings.backgroundImage = null;
     saveSettings();
     render();
@@ -835,32 +949,13 @@
   }
 
   function updateHubImage(file) {
-    if (spinning || !file) return;
-    const reader = new FileReader();
-    reader.onload = function (ev) {
-      const img = new Image();
-      img.onload = function () {
-        const size = 120;
-        const canvas = document.createElement("canvas");
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext("2d");
-        const s = Math.min(img.width, img.height);
-        const sx = (img.width - s) / 2;
-        const sy = (img.height - s) / 2;
-        ctx.drawImage(img, sx, sy, s, s, 0, 0, size, size);
-        settings.hubImage = canvas.toDataURL("image/jpeg", 0.85);
-        saveSettings();
-        render();
-      };
-      img.onerror = function () { /* 이미지를 읽지 못하면 조용히 무시 */ };
-      img.src = ev.target.result;
-    };
-    reader.readAsDataURL(file);
+    loadWheelImage("hubImage", file, (image) => resizeImage(image, 120, 120, true),
+      (data) => { settings.hubImage = data; saveSettings(); });
   }
 
   function removeHubImage() {
-    
+    if (spinning) return;
+    imageRequests.delete("hubImage");
     settings.hubImage = null;
     saveSettings();
     render();
@@ -875,8 +970,8 @@
 
   function updateWheelBorderWidth(raw) {
     if (spinning) return;
-    const v = clamp(parseInt(raw, 10), BORDER_WIDTH_MIN, BORDER_WIDTH_MAX);
-    settings.wheelBorderWidth = v;
+    const value = parseInt(raw, 10);
+    if (Number.isFinite(value)) settings.wheelBorderWidth = clamp(value, BORDER_WIDTH_MIN, BORDER_WIDTH_MAX);
     saveSettings();
     render();
   }
@@ -918,40 +1013,23 @@
     render();
   }
 
-  // --- 항목별 사진 업로드 (로그인 필요): 정사각형으로 크롭 후 돌림판 부채꼴에 클립되어 표시됨 ---
   function updateEntryImage(id, file) {
-    if (spinning || !file) return;
-    const reader = new FileReader();
-    reader.onload = function (ev) {
-      const img = new Image();
-      img.onload = function () {
-        const size = 320;
-        const canvas = document.createElement("canvas");
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext("2d");
-        const s = Math.min(img.width, img.height);
-        const sx = (img.width - s) / 2;
-        const sy = (img.height - s) / 2;
-        ctx.drawImage(img, sx, sy, s, s, 0, 0, size, size);
-        const e = entries.find((x) => x.id === id);
-        if (e) {
-          e.image = canvas.toDataURL("image/jpeg", 0.85);
-          saveEntries();
-          render();
-        }
-      };
-      img.onerror = function () { /* 이미지를 읽지 못하면 조용히 무시 */ };
-      img.src = ev.target.result;
-    };
-    reader.readAsDataURL(file);
+    const entry = entries.find((e) => e.id === id);
+    if (!entry) return;
+    loadWheelImage(id, file, (image) => resizeImage(image, 320, 320, true), (data) => {
+      if (entries.includes(entry)) {
+        entry.image = data;
+        saveEntries();
+      }
+    });
   }
 
   function removeEntryImage(id) {
-    
-    const e = entries.find((x) => x.id === id);
-    if (!e) return;
-    e.image = null;
+    if (spinning) return;
+    const entry = entries.find((e) => e.id === id);
+    if (!entry) return;
+    imageRequests.delete(id);
+    entry.image = null;
     saveEntries();
     render();
   }
@@ -959,24 +1037,23 @@
   // 항목별 weight(크기)를 반영해 부채꼴 각도를 계산. 순서는 entries 배열 순서와 동일.
   const {computeSlices,pickWeightedIndex}=window.FormwheelWeighted;
   function spin() {
-    if (spinning || entries.length === 0) return;
-    const activeIndices = entries
-      .map((e, i) => i)
-      .filter((i) => !(settings.excludeMode && entries[i].excluded));
-    if (activeIndices.length === 0) return;
+    if (spinning || winnerModalOpen || confirmClearOpen || importPendingPayload) return;
+    const wheelEl = document.getElementById("wa-wheel-el");
+    const winnerIndex = pickWeightedIndex(entries, settings.excludeMode);
+    if (!wheelEl || winnerIndex < 0) return;
+    const winner = entries[winnerIndex];
+    const excludeWinner = settings.excludeMode;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const duration = settings.duration;
     spinning = true;
 
     const spinBtn = document.getElementById("wa-spin-btn");
-    if (spinBtn) { spinBtn.disabled = true; spinBtn.textContent = t("spinning"); }
+    if (spinBtn) spinBtn.textContent = t("spinning");
     const winnerBox = document.querySelector(".wa-winner");
-    if (winnerBox) winnerBox.innerHTML = "";
+    if (winnerBox) winnerBox.textContent = "";
 
-    setInputsDisabled(true);
-
-    const n = entries.length;
+    root.querySelectorAll("button, input, select, textarea").forEach((element) => { element.disabled = true; });
     const slices = computeSlices(entries);
-    const winnerIndex=pickWeightedIndex(entries,settings.excludeMode);
-
     const slice = slices[winnerIndex];
     const jitter = (Math.random() - 0.5) * slice.sliceAngle * 0.6;
     const centerAngle = slice.mid + jitter;
@@ -984,49 +1061,43 @@
     const targetMod = (360 - centerAngle + 360) % 360;
     const nextRotation = currentRotation - (currentRotation % 360) + fullSpins * 360 + targetMod;
 
-    scheduleSpinSound(settings.soundEffect, settings.duration);
-
-    const wheelEl = document.getElementById("wa-wheel-el");
-    wheelEl.style.transition = "transform " + settings.duration + "s cubic-bezier(0.16, 1, 0.3, 1)";
+    if (!reduceMotion) scheduleSpinSound(settings.soundEffect, duration);
+    wheelEl.style.transition = reduceMotion ? "none" : "transform " + duration + "s cubic-bezier(0.16, 1, 0.3, 1)";
     void wheelEl.offsetWidth;
     wheelEl.style.transform = "rotate(" + nextRotation + "deg)";
     currentRotation = nextRotation;
 
     setTimeout(() => {
       spinning = false;
-      lastWinner = entries[winnerIndex];
-      if (settings.excludeMode) {
-        entries[winnerIndex].excluded = true;
+      lastWinner = winner;
+      if (excludeWinner) {
+        winner.excluded = true;
         saveEntries();
       }
-      recordHistory(lastWinner.label);
+      recordHistory(winner.label);
       playWinSound(settings.soundEffect);
       winnerModalOpen = true;
       render();
-    }, settings.duration * 1000 + 100);
+    }, reduceMotion ? 0 : duration * 1000 + 100);
   }
 
   function closeWinnerModal() {
     winnerModalOpen = false;
+    returnFocusId = "wa-spin-btn";
     stopEffect();
+    checkForSharedWheelInUrl();
     render();
-  }
-
-  function setInputsDisabled(disabled) {
-    ["wa-duration-input", "wa-rounds-input", "wa-popup-style-select", "wa-popup-font-select", "wa-effect-select", "wa-clear-btn", "wa-add-btn", "wa-bg-type-select", "wa-bg-input", "wa-bg-image-input", "wa-border-color-input", "wa-border-width-input", "wa-slice-text-color-input", "wa-slice-border-color-input", "wa-wheel-shape-select", "wa-hub-input", "wa-hub-type-select", "wa-hub-shape-select", "wa-hub-image-input", "wa-glitch-color-0", "wa-glitch-color-1", "wa-glitch-color-2", "wa-glitch-color-3", "wa-preset-name-input", "wa-preset-save-btn", "wa-lang-select", "wa-neon-color-input", "wa-lightning-color-input", "wa-matrix-color-input", "wa-bubble-color-input", "wa-secret-code-input", "wa-secret-code-btn", "wa-exclude-mode-input", "wa-reset-excluded-btn", "wa-sound-effect-select", "wa-share-btn", "wa-clear-history-btn"].forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) el.disabled = disabled;
-    });
   }
 
   // ---------- 폭죽 / 불꽃놀이 효과 ----------
   function startEffect() {
-    if (settings.effect === "none") return;
+    if (settings.effect === "none" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     
     if (SECRET_EFFECTS.includes(settings.effect) && !settings.secretUnlocked) return; // 시크릿 코드 없이 저장된 값이어도 재생하지 않음
     const canvas = document.getElementById("wa-effect-canvas");
     if (!canvas || !canvas.getContext) return;
     const ctx = canvas.getContext("2d");
+    if (!ctx) return;
 
     function resize() {
       canvas.width = window.innerWidth;
@@ -1474,7 +1545,7 @@
         if (!Ctx) return null;
         audioCtx = new Ctx();
       }
-      if (audioCtx.state === "suspended") audioCtx.resume();
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
       return audioCtx;
     } catch (e) {
       return null;
@@ -1584,94 +1655,54 @@
       popupStyle: s.popupStyle, popupFont: s.popupFont, effect: s.effect, soundEffect: s.soundEffect,
       glitchColors: s.glitchColors, neonColor: s.neonColor,
       lightningColor: s.lightningColor, matrixColor: s.matrixColor, bubbleColor: s.bubbleColor,
-      language: s.language,
+      language: s.language, excludeMode: s.excludeMode,
     };
   }
 
   async function shareWheelUrl() {
-    if (entries.length === 0) return;
-    try {
-      const payload = {
-        entries: JSON.parse(JSON.stringify(entries)),
-        style: extractStyleSettings(settings),
-        fun: extractFunSettings(settings),
-      };
-      const encoded = encodeURIComponent(JSON.stringify(payload));
-      const url = location.origin + location.pathname + location.search + "#w=" + encoded;
-      let ok = false;
-      try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(url);
-          ok = true;
-        }
-      } catch (e) { ok = false; }
-      if (!ok) ok = fallbackCopy(url);
-      if (ok) {
-        shareCopyFeedback = true;
-        render();
-        setTimeout(() => { shareCopyFeedback = false; render(); }, 1800);
-      }
-    } catch (e) {
-      console.error("공유 링크 생성 실패", e);
-    }
+    if (!entries.length) return;
+    const payload = {entries, style: extractStyleSettings(settings), fun: extractFunSettings(settings)};
+    const url = new URL(location.href);
+    url.hash = "w=" + encodeURIComponent(JSON.stringify(payload));
+    showStatus(await copyText(url.href) ? t("shareCopied") : t("copyFailed"));
   }
 
   function checkForSharedWheelInUrl() {
+    importPendingPayload = null;
+    if (!location.hash.startsWith("#w=")) return;
     try {
-      const hash = location.hash || "";
-      if (!hash.startsWith("#w=")) return;
-      const raw = decodeURIComponent(hash.slice(3));
-      const payload = JSON.parse(raw);
-      if (payload && Array.isArray(payload.entries)) {
-        importPendingPayload = payload;
+      const payload = JSON.parse(decodeURIComponent(location.hash.slice(3)));
+      const received = readEntries(payload?.entries);
+      if (received.length) {
+        importPendingPayload = {
+          entries: received,
+          style: readSettings(payload.style, styleRules),
+          fun: readSettings(payload.fun, playRules),
+        };
+        return;
       }
-    } catch (e) {
-      importPendingPayload = null;
-    }
+    } catch { /* Show a message and remove the unusable hash. */ }
+    clearUrlHash();
+    showStatus(t("importFailed"));
   }
 
   function clearUrlHash() {
     try {
-      window.history.replaceState(null, "", location.pathname + location.search);
-    } catch (e) { /* 무시 */ }
+      window.history.replaceState(window.history.state, "", location.pathname + location.search);
+    } catch { /* The browser may block history updates. */ }
   }
 
   function confirmImportSharedWheel() {
-    if (!importPendingPayload) return;
-    const payload = importPendingPayload;
-    entries = Array.isArray(payload.entries) ? payload.entries : [];
-    const st = payload.style || {};
-    const fn = payload.fun || {};
-    settings = {
-      ...settings,
-      background: st.background !== undefined ? st.background : settings.background,
-      backgroundType: st.backgroundType !== undefined ? st.backgroundType : settings.backgroundType,
-      backgroundImage: st.backgroundImage !== undefined ? st.backgroundImage : settings.backgroundImage,
-      hubType: st.hubType !== undefined ? st.hubType : settings.hubType,
-      hubColor: st.hubColor !== undefined ? st.hubColor : settings.hubColor,
-      hubImage: st.hubImage !== undefined ? st.hubImage : settings.hubImage,
-      hubShape: st.hubShape !== undefined ? st.hubShape : settings.hubShape,
-      wheelShape: st.wheelShape !== undefined ? st.wheelShape : settings.wheelShape,
-      wheelBorderColor: st.wheelBorderColor !== undefined ? st.wheelBorderColor : settings.wheelBorderColor,
-      wheelBorderWidth: st.wheelBorderWidth !== undefined ? st.wheelBorderWidth : settings.wheelBorderWidth,
-      sliceTextColor: st.sliceTextColor !== undefined ? st.sliceTextColor : settings.sliceTextColor,
-      sliceBorderColor: st.sliceBorderColor !== undefined ? st.sliceBorderColor : settings.sliceBorderColor,
-      duration: fn.duration !== undefined ? fn.duration : settings.duration,
-      rounds: fn.rounds !== undefined ? fn.rounds : settings.rounds,
-      popupStyle: fn.popupStyle !== undefined ? fn.popupStyle : settings.popupStyle,
-      popupFont: fn.popupFont !== undefined ? fn.popupFont : settings.popupFont,
-      effect: fn.effect !== undefined ? fn.effect : settings.effect,
-      soundEffect: fn.soundEffect !== undefined ? fn.soundEffect : settings.soundEffect,
-      glitchColors: fn.glitchColors !== undefined ? fn.glitchColors : settings.glitchColors,
-      neonColor: fn.neonColor !== undefined ? fn.neonColor : settings.neonColor,
-      lightningColor: fn.lightningColor !== undefined ? fn.lightningColor : settings.lightningColor,
-      matrixColor: fn.matrixColor !== undefined ? fn.matrixColor : settings.matrixColor,
-      bubbleColor: fn.bubbleColor !== undefined ? fn.bubbleColor : settings.bubbleColor,
-      language: fn.language !== undefined ? fn.language : settings.language,
-    };
+    if (!importPendingPayload || spinning) return;
+    entries = importPendingPayload.entries;
+    imageRequests.clear();
+    applySettings({...importPendingPayload.style, ...importPendingPayload.fun});
     currentRotation = 0;
     lastWinner = null;
+    editingId = null;
+    entryDraft = "";
     importPendingPayload = null;
+    returnFocusId = "wa-new-input";
     saveEntries();
     saveSettings();
     clearUrlHash();
@@ -1680,6 +1711,7 @@
 
   function cancelImportSharedWheel() {
     importPendingPayload = null;
+    returnFocusId = "wa-new-input";
     clearUrlHash();
     render();
   }
@@ -1778,9 +1810,10 @@
     const borderColor = settings.sliceBorderColor || DEFAULT_SETTINGS.sliceBorderColor;
 
     if (n === 1) {
-      const color = entries[0].color || PALETTE[0];
+      const excluded = settings.excludeMode && entries[0].excluded;
+      const color = excluded ? "#4B4864" : entries[0].color || PALETTE[0];
       shapes = '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + color + '" stroke="' + borderColor + '" stroke-width="1"/>';
-      if (entries[0].image) {
+      if (entries[0].image && !excluded) {
         const clipId = "wa-slice-clip-" + entries[0].id;
         shapes +=
           '<defs><clipPath id="' + clipId + '"><circle cx="' + cx + '" cy="' + cy + '" r="' + r + '"/></clipPath></defs>' +
@@ -1836,21 +1869,25 @@
   }
 
   function parseInputToLabels(text) {
-    const bracketMatches = [...text.matchAll(/\[([^\[\]]*)\]/g)]
-      .map((m) => m[1].trim())
-      .filter((s) => s.length > 0);
-    if (bracketMatches.length > 0) return bracketMatches;
-    return text
-      .split("\n")
-      .map((l) => l.trim())
-      .filter((l) => l.length > 0);
+    return text.split(/\r?\n/).flatMap((line) => {
+      const parts = [...line.matchAll(/\[([^\[\]]*)\]/g)];
+      if (!parts.length) return [line.trim()];
+      const tokens = [];
+      let end = 0;
+      for (const match of parts) {
+        tokens.push(line.slice(end, match.index).trim(), match[1].trim());
+        end = match.index + match[0].length;
+      }
+      tokens.push(line.slice(end).trim());
+      return tokens;
+    }).filter(Boolean);
   }
 
   // "어쩌고-5"처럼 "-" 뒤가 숫자만 있으면 그 숫자를 초기 가중치(1~10)로 쓰고,
   // "어쩌고-저쩌고"처럼 숫자가 아니면 기존처럼 note(당첨 후 하단에 표시)로 쓴다.
   function parseEntryFromRaw(raw) {
     const idx = raw.indexOf("-");
-    if (idx === -1) return { label: raw, note: null, weight: 1 };
+    if (idx < 1 || idx === raw.length - 1) return { label: raw, note: null, weight: 1 };
     const label = raw.slice(0, idx).trim() || raw;
     const rest = raw.slice(idx + 1).trim();
     if (/^\d+$/.test(rest)) {
@@ -1861,6 +1898,9 @@
   }
 
   function render() {
+    if (spinning) return;
+    const activeId = document.activeElement?.id;
+    if (effectStarted) stopEffect();
     const n = entries.length;
     const activeCount = entries.filter((e) => !(settings.excludeMode && e.excluded)).length;
     const userPresets = getUserPresets();
@@ -1889,12 +1929,13 @@
             '<div class="wa-panel-header">' +
               '<h2>' + t("itemListTitle")(n) + '</h2>' +
               '<div style="display:flex;gap:4px;">' +
-                '<button class="wa-icon-btn" id="wa-copy-all-btn" ' + (n === 0 ? "disabled" : "") + '>' + (copyFeedback ? t("copied") : t("copyAll")) + '</button>' +
-                '<button class="wa-icon-btn" id="wa-share-btn" ' + (n === 0 ? "disabled" : "") + '>' + (shareCopyFeedback ? t("shareCopied") : t("shareBtn")) + '</button>' +
+                '<button class="wa-icon-btn" id="wa-copy-all-btn" ' + (n === 0 ? "disabled" : "") + '>' + t("copyAll") + '</button>' +
+                '<button class="wa-icon-btn" id="wa-share-btn" ' + (n === 0 ? "disabled" : "") + '>' + t("shareBtn") + '</button>' +
                 '<button class="wa-icon-btn" id="wa-reset-effects-btn" ' + (spinning ? "disabled" : "") + '>' + t("resetEffects") + '</button>' +
                 '<button class="wa-icon-btn" id="wa-clear-btn" ' + (n === 0 || spinning ? "disabled" : "") + '>' + t("clearAll") + '</button>' +
               '</div>' +
             '</div>' +
+            '<div id="wa-status" role="status">' + escapeHtml(statusMessage) + '</div>' +
             '<div id="wa-form-slot"></div>' +
             '<div class="wa-settings-box">' +
               '<p class="wa-settings-title">' + t("rotationSettingsTitle") + '</p>' +
@@ -2217,7 +2258,7 @@
     if (wheelEl && currentRotation !== 0) {
       wheelEl.style.transition = "none";
       wheelEl.style.transform = "rotate(" + currentRotation + "deg)";
-      requestAnimationFrame(() => { wheelEl.style.transition = ""; });
+      requestAnimationFrame(() => { if (!spinning) wheelEl.style.transition = ""; });
     }
 
     renderForm();
@@ -2253,10 +2294,10 @@
     if (resetEffectsBtn) resetEffectsBtn.addEventListener("click", resetEffectSettings);
 
     const durationInput = document.getElementById("wa-duration-input");
-    if (durationInput) durationInput.addEventListener("change", (ev) => updateDuration(ev.target.value));
+    if (durationInput) durationInput.addEventListener("change", (ev) => updateDuration(ev.target));
 
     const roundsInput = document.getElementById("wa-rounds-input");
-    if (roundsInput) roundsInput.addEventListener("change", (ev) => updateRounds(ev.target.value));
+    if (roundsInput) roundsInput.addEventListener("change", (ev) => updateRounds(ev.target));
 
     const popupStyleSelect = document.getElementById("wa-popup-style-select");
     if (popupStyleSelect) popupStyleSelect.addEventListener("change", (ev) => updatePopupStyle(ev.target.value));
@@ -2363,7 +2404,12 @@
       const weightInput = document.getElementById("wa-weight-" + e.id);
       const colorInput = document.getElementById("wa-color-" + e.id);
       if (delBtn) delBtn.addEventListener("click", () => deleteEntry(e.id));
-      if (editBtn) editBtn.addEventListener("click", () => { editingId = e.id; render(); });
+      if (editBtn) editBtn.addEventListener("click", () => {
+        editingId = e.id;
+        editDraft = e.label;
+        returnFocusId = "wa-edit-label";
+        render();
+      });
       if (weightInput) weightInput.addEventListener("change", (ev) => updateWeight(e.id, ev.target.value));
       if (colorInput) colorInput.addEventListener("change", (ev) => updateEntryColor(e.id, ev.target.value));
 
@@ -2384,6 +2430,13 @@
     });
 
     if (editingId) {
+      const edit = document.getElementById("wa-edit-label");
+      edit?.addEventListener("input", () => { editDraft = edit.value; });
+      edit?.addEventListener("keydown", (event) => {
+        if (event.isComposing) return;
+        if (event.key === "Enter") updateEntry(editingId, edit.value);
+        if (event.key === "Escape") document.getElementById("wa-cancel-edit")?.click();
+      });
       const saveBtn = document.getElementById("wa-save-edit");
       const cancelBtn = document.getElementById("wa-cancel-edit");
       if (saveBtn) {
@@ -2392,7 +2445,11 @@
           updateEntry(editingId, label);
         });
       }
-      if (cancelBtn) cancelBtn.addEventListener("click", () => { editingId = null; render(); });
+      if (cancelBtn) cancelBtn.addEventListener("click", () => {
+        returnFocusId = "wa-edit-" + editingId;
+        editingId = null;
+        render();
+      });
     }
 
     // 당첨 팝업
@@ -2430,6 +2487,33 @@
       if (iCancel) iCancel.addEventListener("click", cancelImportSharedWheel);
       if (iOverlay) iOverlay.addEventListener("click", (ev) => { if (ev.target === iOverlay) cancelImportSharedWheel(); });
     }
+
+    const dialog = root.querySelector('[aria-modal="true"]');
+    if (dialog) {
+      root.querySelector(".wa-wrap").inert = true;
+      const actions = [...dialog.querySelectorAll("button")];
+      const dismiss = actions.find((button) => /close|cancel/.test(button.id));
+      dialog.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          event.preventDefault();
+          dismiss?.click();
+        }
+        if (event.key !== "Tab") return;
+        const first = actions[0], last = actions.at(-1);
+        if ((event.shiftKey && document.activeElement === first) ||
+            (!event.shiftKey && document.activeElement === last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      });
+      (actions.find((button) => button.id === activeId) || dismiss)?.focus();
+    } else {
+      const focus = document.getElementById(returnFocusId || activeId);
+      if (focus && root.contains(focus) && !focus.disabled) focus.focus({preventScroll:true});
+      else if (returnFocusId) document.getElementById("wa-new-input")?.focus({preventScroll:true});
+    }
+    returnFocusId = "";
 
     // 로그인/회원가입/인증 팝업
     const openLoginBtn = document.getElementById("wa-open-login");
@@ -2488,9 +2572,9 @@
     return (
       '<div class="wa-modal-overlay" id="wa-winner-overlay">' +
         '<canvas class="wa-effect-canvas" id="wa-effect-canvas"></canvas>' +
-        '<div class="wa-modal-card wa-modal-' + settings.popupStyle + '"' + cardStyle + '>' +
-          '<div class="wa-modal-label">' + t("winnerLabel") + '</div>' +
-          '<div class="wa-modal-text" style="font-family:' + popupFontFamily + ';">' + escapeHtml(lastWinner.label) + '</div>' +
+        '<div role="dialog" aria-modal="true" aria-labelledby="wa-winner-title" aria-describedby="wa-winner-result" class="wa-modal-card wa-modal-' + settings.popupStyle + '"' + cardStyle + '>' +
+          '<div id="wa-winner-title" class="wa-modal-label">' + t("winnerLabel") + '</div>' +
+          '<div id="wa-winner-result" class="wa-modal-text" style="font-family:' + popupFontFamily + ';">' + escapeHtml(lastWinner.label) + '</div>' +
           '<div class="wa-modal-actions">' +
             '<button class="wa-btn wa-btn-ghost" id="wa-winner-delete" style="flex:1;">' + t("deleteWinnerBtn") + '</button>' +
             '<button class="wa-btn wa-btn-primary" id="wa-winner-close" style="flex:1;">' + t("confirmBtn") + '</button>' +
@@ -2503,9 +2587,9 @@
   function confirmModalHtml() {
     return (
       '<div class="wa-modal-overlay" id="wa-confirm-overlay">' +
-        '<div class="wa-modal-card wa-modal-minimal wa-confirm-card">' +
-          '<p class="wa-confirm-title">' + t("confirmClearTitle") + '</p>' +
-          '<p class="wa-confirm-body">' + t("confirmClearBody") + '</p>' +
+        '<div class="wa-modal-card wa-modal-minimal wa-confirm-card" role="dialog" aria-modal="true" aria-labelledby="wa-confirm-title" aria-describedby="wa-confirm-description">' +
+          '<p class="wa-confirm-title" id="wa-confirm-title">' + t("confirmClearTitle") + '</p>' +
+          '<p class="wa-confirm-body" id="wa-confirm-description">' + t("confirmClearBody") + '</p>' +
           '<div class="wa-confirm-actions">' +
             '<button class="wa-btn wa-btn-ghost" id="wa-confirm-cancel" style="flex:1;">' + t("cancelBtn") + '</button>' +
             '<button class="wa-btn wa-btn-primary" id="wa-confirm-ok" style="flex:1;">' + t("clearAll") + '</button>' +
@@ -2518,9 +2602,9 @@
   function importModalHtml() {
     return (
       '<div class="wa-modal-overlay" id="wa-import-overlay">' +
-        '<div class="wa-modal-card wa-modal-minimal wa-confirm-card">' +
-          '<p class="wa-confirm-title">' + t("importTitle") + '</p>' +
-          '<p class="wa-confirm-body">' + t("importBody") + '</p>' +
+        '<div class="wa-modal-card wa-modal-minimal wa-confirm-card" role="dialog" aria-modal="true" aria-labelledby="wa-import-title" aria-describedby="wa-import-description">' +
+          '<p class="wa-confirm-title" id="wa-import-title">' + t("importTitle") + '</p>' +
+          '<p class="wa-confirm-body" id="wa-import-description">' + t("importBody") + '</p>' +
           '<div class="wa-confirm-actions">' +
             '<button class="wa-btn wa-btn-ghost" id="wa-import-cancel" style="flex:1;">' + t("cancelBtn") + '</button>' +
             '<button class="wa-btn wa-btn-primary" id="wa-import-ok" style="flex:1;">' + t("importConfirmBtn") + '</button>' +
@@ -2587,21 +2671,35 @@
     const addBtn = document.getElementById("wa-add-btn");
     const box = document.getElementById("wa-new-input");
 
+    box.value = entryDraft;
+    box.addEventListener("input", () => { entryDraft = box.value; });
     function doAdd() {
-      const labels = parseInputToLabels(box.value);
-      if (labels.length === 0) return;
-      labels.forEach((raw) => {
-        const { label, note, weight } = parseEntryFromRaw(raw);
-        entries.push({ id: uid(), label: label, note: note, weight: weight });
-      });
+      if (spinning) return;
+      let added;
+      if (box.value.startsWith(ENTRY_LIST_HEADER)) {
+        try { added = readEntries(JSON.parse(box.value.slice(ENTRY_LIST_HEADER.length))); }
+        catch { added = []; }
+        if (!added.length) {
+          showStatus(t("importFailed"));
+          return;
+        }
+      } else {
+        added = parseInputToLabels(box.value).map(parseEntryFromRaw);
+      }
+      if (!added.length) return;
+      for (const entry of added) entries.push({...entry, id: uid()});
       saveEntries();
-      box.value = "";
+      entryDraft = "";
+      returnFocusId = "wa-new-input";
       render();
     }
 
     addBtn.addEventListener("click", doAdd);
     box.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) doAdd();
+      if (ev.key === "Enter" && !ev.isComposing && !ev.repeat && (ev.metaKey || ev.ctrlKey)) {
+        ev.preventDefault();
+        doAdd();
+      }
     });
   }
 
@@ -2609,7 +2707,7 @@
     if (editingId === e.id) {
       return (
         '<div class="wa-entry" style="flex-direction:column;align-items:stretch;gap:6px;">' +
-          '<input class="wa-input" id="wa-edit-label" value="' + escapeAttr(e.label) + '" />' +
+          '<input class="wa-input" id="wa-edit-label" value="' + escapeAttr(editDraft) + '" />' +
           '<div style="display:flex;gap:6px;">' +
             '<button class="wa-btn wa-btn-primary" id="wa-save-edit" style="flex:1;">' + t("saveBtn") + '</button>' +
             '<button class="wa-btn wa-btn-ghost" id="wa-cancel-edit" style="flex:1;">' + t("cancelBtn") + '</button>' +
@@ -2629,7 +2727,7 @@
         '<input type="file" accept="image/*" id="wa-entry-image-input-' + e.id + '" style="display:none;" ' + (!canDecorate ? "disabled" : "") + '>' +
         imageControls +
         '<span class="wa-entry-text">' + escapeHtml(e.label) + '</span>' +
-        '<input type="number" class="wa-input wa-weight-input" id="wa-weight-' + e.id + '" min="' + WEIGHT_MIN + '" max="' + WEIGHT_MAX + '" step="1" value="' + (e.weight || 1) + '" title="' + escapeAttr(t("weightTitle")) + '" ' + (spinning ? "disabled" : "") + '>' +
+        '<input type="number" class="wa-input wa-weight-input" id="wa-weight-' + e.id + '" min="' + WEIGHT_MIN + '" max="' + Math.max(WEIGHT_MAX, e.weight || 1) + '" step="1" value="' + (e.weight || 1) + '" title="' + escapeAttr(t("weightTitle")) + '" ' + (spinning ? "disabled" : "") + '>' +
         '<span class="wa-entry-actions">' +
           '<button class="wa-icon-btn" id="wa-edit-' + e.id + '" ' + (spinning ? "disabled" : "") + '>' + t("editBtn") + '</button>' +
           '<button class="wa-icon-btn" id="wa-del-' + e.id + '" ' + (spinning ? "disabled" : "") + '>' + t("deleteBtn") + '</button>' +
@@ -2659,14 +2757,15 @@
   // Called by the opt-in Form live response bridge; preserve Wheel preferences.
   window.FormwheelLiveBridge = {
     update(nextEntries) {
-      if (spinning) return false;
+      if (spinning || winnerModalOpen || confirmClearOpen || importPendingPayload) return false;
       if (!Array.isArray(nextEntries)) return false;
-      entries = nextEntries.map((entry, index) => ({
-        id: 'formlive-' + index,
-        label: String(entry.label || '').slice(0, 200),
-        weight: Math.min(1000000, Math.max(1, Number(entry.weight) || 1)),
-        excluded: false
-      })).filter(entry => entry.label);
+      entries = readEntries(nextEntries.map((entry, index) => ({
+        id: "formlive-" + index,
+        label: typeof entry?.label === "string" ? entry.label.slice(0, 200) : "",
+        weight: Math.min(MAX_WEIGHT, Math.max(1, Number(entry?.weight) || 1)),
+      })));
+      editingId = null;
+      imageRequests.clear();
       lastWinner = null;
       currentRotation = 0;
       saveEntries();
@@ -2693,6 +2792,11 @@
     await loadPresetsStore();
     await loadHistory();
     checkForSharedWheelInUrl();
+    window.addEventListener("hashchange", () => {
+      if (spinning || winnerModalOpen || confirmClearOpen) return;
+      checkForSharedWheelInUrl();
+      render();
+    });
     // Formwheel ID auth state is supplied by Firebase Auth bridge.
     render();
   }
