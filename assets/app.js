@@ -964,11 +964,11 @@
   function multiPool() { return entries.filter(e => !(settings.excludeMode && e.excluded)); }
   function multiLimit() { return Math.min(20, new Set(multiPool().map(multiKey)).size); }
   function multiText(ko,en) { return settings.language === "en" ? en : ko; }
+  function multiSettingsMarkup() {
+    return '<div class="wa-settings-field"><label for="wa-multi-count">MULTI WHEEL · '+multiText("룰렛 개수","Wheel count")+'</label><select class="wa-input" id="wa-multi-count" '+(spinning?"disabled":"")+'>'+Array.from({length:20},(_,i)=>'<option value="'+(i+1)+'" '+(multiCount===i+1?"selected":"")+'>'+(i+1)+(i===0?multiText(" (일반)"," (Single)"):"")+'</option>').join("")+'</select><p class="wa-hint">'+multiText("현재 추첨 가능한 서로 다른 항목: ","Unique eligible items: ")+new Set(multiPool().map(multiKey)).size+'</p></div>';
+  }
   function multiMarkup() {
-    const limit = multiLimit();
-    if (multiCount > Math.max(1,limit)) { multiCount = Math.max(1,limit); multiResults = []; }
-    return '<label style="display:block;margin:8px 0;">MULTI WHEEL · '+multiText("룰렛 개수","Wheel count")+' <select id="wa-multi-count" '+(spinning?"disabled":"")+'>'+Array.from({length:Math.max(1,limit)},(_,i)=>'<option value="'+(i+1)+'" '+(multiCount===i+1?"selected":"")+'>'+(i+1)+'</option>').join("")+'</select></label>'+
-      (multiCount>1?'<div id="wa-multi-grid" style="width:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr));gap:12px;">'+Array.from({length:multiCount},(_,i)=>'<div style="min-width:0;text-align:center"><div style="position:relative;aspect-ratio:1;overflow:hidden"><span aria-hidden="true" style="position:absolute;z-index:2;left:calc(50% - 8px);top:0;width:0;height:0;border-left:8px solid transparent;border-right:8px solid transparent;border-top:16px solid #e87920"></span><div data-multi-wheel="'+i+'" style="width:100%;height:100%">'+buildWheelSvg(multiPool().map((e,j)=>({...e,id:"multi-"+i+"-"+j})))+'</div></div><strong data-multi-result="'+i+'" style="overflow-wrap:anywhere">'+escapeHtml(multiResults[i]||("#"+(i+1)))+'</strong></div>').join("")+'</div><p role="status" id="wa-multi-status">'+multiText("회차 내 중복 당첨 없음","No duplicate winners per round")+'</p><button type="button" class="wa-icon-btn" id="wa-multi-copy" '+(!multiResults.length||spinning?"disabled":"")+'>'+multiText("결과 복사","Copy results")+'</button>':'');
+    return (multiCount>1?'<div id="wa-multi-grid" style="width:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr));gap:12px;">'+Array.from({length:multiCount},(_,i)=>'<div style="min-width:0;text-align:center"><div style="position:relative;aspect-ratio:1;overflow:hidden"><span aria-hidden="true" style="position:absolute;z-index:2;left:calc(50% - 8px);top:0;width:0;height:0;border-left:8px solid transparent;border-right:8px solid transparent;border-top:16px solid #e87920"></span><div data-multi-wheel="'+i+'" style="width:100%;height:100%">'+buildWheelSvg(multiPool().map((e,j)=>({...e,id:"multi-"+i+"-"+j})))+'</div></div><strong data-multi-result="'+i+'" style="overflow-wrap:anywhere">'+escapeHtml(multiResults[i]||("#"+(i+1)))+'</strong></div>').join("")+'</div><p role="status" id="wa-multi-status">'+(multiCount>multiLimit()?multiText("서로 다른 항목을 "+multiCount+"개 이상 추가하거나 룰렛 개수를 줄여 주세요.","Add at least "+multiCount+" unique eligible items or reduce the wheel count."):multiText("회차 내 중복 당첨 없음","No duplicate winners per round"))+'</p><button type="button" class="wa-icon-btn" id="wa-multi-copy" '+(!multiResults.length||spinning?"disabled":"")+'>'+multiText("결과 복사","Copy results")+'</button>':'');
   }
   function spinMulti() {
     if(spinning || multiCount<2 || multiCount>multiLimit()) return;
@@ -1004,6 +1004,7 @@
       winners.forEach(e=>recordHistory(e.label));
       spinning=false; setInputsDisabled(false); locked.forEach(el=>el.disabled=false);
       btn.disabled=multiLimit()<multiCount; btn.textContent=t("spinBtn"); count.disabled=false; copy.disabled=false;
+      const hint=count.parentElement.querySelector(".wa-hint"); if(hint)hint.textContent=multiText("현재 추첨 가능한 서로 다른 항목: ","Unique eligible items: ")+new Set(multiPool().map(multiKey)).size;
       playWinSound(settings.soundEffect);
       const status=document.getElementById("wa-multi-status"); if(status)status.textContent=multiResults.join(" · ");
     },maxTime*1000+100);
@@ -1950,6 +1951,7 @@
             '<div id="wa-form-slot"></div>' +
             '<div class="wa-settings-box">' +
               '<p class="wa-settings-title">' + t("rotationSettingsTitle") + '</p>' +
+              multiSettingsMarkup() +
               '<div class="wa-settings-row">' +
                 '<div class="wa-settings-field">' +
                   '<label for="wa-duration-input">' + t("durationLabel") + '</label>' +
@@ -2230,7 +2232,7 @@
                 return '<div class="wa-wheel" id="wa-wheel-el" style="border-width:' + (settings.wheelBorderWidth != null ? settings.wheelBorderWidth : DEFAULT_SETTINGS.wheelBorderWidth) + 'px;border-color:' + (settings.wheelBorderColor || DEFAULT_SETTINGS.wheelBorderColor) + ';border-radius:' + wShape.borderRadius + ';clip-path:' + wShape.clipPath + ';">' + buildWheelSvg(entries) + '</div>';
               })() +
             '</div>' +
-            '<button class="wa-spin-btn" id="wa-spin-btn" ' + (spinning || n === 0 || activeCount === 0 ? "disabled" : "") + '>' +
+            '<button class="wa-spin-btn" id="wa-spin-btn" ' + (spinning || n === 0 || activeCount === 0 || (multiCount > 1 && multiCount > multiLimit()) ? "disabled" : "") + '>' +
               (spinning ? t("spinning") : t("spinBtn")) +
             '</button>' +
             '<div class="wa-winner">' +
