@@ -959,16 +959,16 @@
   // 항목별 weight(크기)를 반영해 부채꼴 각도를 계산. 순서는 entries 배열 순서와 동일.
   const {computeSlices,pickWeightedIndex}=window.FormwheelWeighted;
 
-  let multiCount = 1, multiResults = [];
+  let multiCount = 1, multiResults = [], multiAllowDuplicates = true;
   function multiKey(e) { return String(e.label).trim().normalize("NFC"); }
   function multiPool() { return entries.filter(e => !(settings.excludeMode && e.excluded)); }
-  function multiLimit() { return Math.min(20, new Set(multiPool().map(multiKey)).size); }
+  function multiLimit() { return multiAllowDuplicates ? (multiPool().length ? 20 : 0) : Math.min(20, new Set(multiPool().map(multiKey)).size); }
   function multiText(ko,en) { return settings.language === "en" ? en : ko; }
   function multiSettingsMarkup() {
-    return '<div class="wa-settings-field"><label for="wa-multi-count">MULTI WHEEL · '+multiText("룰렛 개수","Wheel count")+'</label><select class="wa-input" id="wa-multi-count" '+(spinning?"disabled":"")+'>'+Array.from({length:20},(_,i)=>'<option value="'+(i+1)+'" '+(multiCount===i+1?"selected":"")+'>'+(i+1)+(i===0?multiText(" (일반)"," (Single)"):"")+'</option>').join("")+'</select><p class="wa-hint">'+multiText("현재 추첨 가능한 서로 다른 항목: ","Unique eligible items: ")+new Set(multiPool().map(multiKey)).size+'</p></div>';
+    return '<div class="wa-settings-field"><label for="wa-multi-count">MULTI WHEEL · '+multiText("룰렛 개수","Wheel count")+'</label><select class="wa-input" id="wa-multi-count" '+(spinning?"disabled":"")+'>'+Array.from({length:20},(_,i)=>'<option value="'+(i+1)+'" '+(multiCount===i+1?"selected":"")+'>'+(i+1)+(i===0?multiText(" (일반)"," (Single)"):"")+'</option>').join("")+'</select><label style="margin-top:8px" for="wa-multi-duplicates">'+multiText("중복 당첨","Duplicate winners")+'</label><select class="wa-input" id="wa-multi-duplicates" '+(spinning?"disabled":"")+'><option value="allow" '+(multiAllowDuplicates?"selected":"")+'>'+multiText("허용","Allow")+'</option><option value="deny" '+(!multiAllowDuplicates?"selected":"")+'>'+multiText("방지","Prevent")+'</option></select><p class="wa-hint">'+multiText("현재 추첨 가능한 서로 다른 항목: ","Unique eligible items: ")+new Set(multiPool().map(multiKey)).size+'</p></div>';
   }
   function multiMarkup() {
-    return (multiCount>1?'<div id="wa-multi-grid" style="width:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr));gap:12px;">'+Array.from({length:multiCount},(_,i)=>'<div style="min-width:0;text-align:center"><div style="position:relative;aspect-ratio:1;overflow:hidden"><span aria-hidden="true" style="position:absolute;z-index:2;left:calc(50% - 8px);top:0;width:0;height:0;border-left:8px solid transparent;border-right:8px solid transparent;border-top:16px solid #e87920"></span><div data-multi-wheel="'+i+'" style="width:100%;height:100%">'+buildWheelSvg(multiPool().map((e,j)=>({...e,id:"multi-"+i+"-"+j})))+'</div></div><strong data-multi-result="'+i+'" style="overflow-wrap:anywhere">'+escapeHtml(multiResults[i]||("#"+(i+1)))+'</strong></div>').join("")+'</div><p role="status" id="wa-multi-status">'+(multiCount>multiLimit()?multiText("서로 다른 항목을 "+multiCount+"개 이상 추가하거나 룰렛 개수를 줄여 주세요.","Add at least "+multiCount+" unique eligible items or reduce the wheel count."):multiText("회차 내 중복 당첨 없음","No duplicate winners per round"))+'</p><button type="button" class="wa-icon-btn" id="wa-multi-copy" '+(!multiResults.length||spinning?"disabled":"")+'>'+multiText("결과 복사","Copy results")+'</button>':'');
+    return (multiCount>1?'<div id="wa-multi-grid" style="width:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr));gap:12px;">'+Array.from({length:multiCount},(_,i)=>'<div style="min-width:0;text-align:center"><div style="position:relative;aspect-ratio:1;overflow:hidden"><span aria-hidden="true" style="position:absolute;z-index:2;left:calc(50% - 8px);top:0;width:0;height:0;border-left:8px solid transparent;border-right:8px solid transparent;border-top:16px solid #e87920"></span><div data-multi-wheel="'+i+'" style="width:100%;height:100%">'+buildWheelSvg(multiPool().map((e,j)=>({...e,id:"multi-"+i+"-"+j})))+'</div></div><strong data-multi-result="'+i+'" style="overflow-wrap:anywhere">'+escapeHtml(multiResults[i]||("#"+(i+1)))+'</strong></div>').join("")+'</div><p role="status" id="wa-multi-status">'+(multiCount>multiLimit()?(multiAllowDuplicates?multiText("추첨 가능한 항목을 하나 이상 추가해 주세요.","Add at least one eligible item."):multiText("서로 다른 항목을 "+multiCount+"개 이상 추가하거나 룰렛 개수를 줄여 주세요.","Add at least "+multiCount+" unique eligible items or reduce the wheel count.")):(multiAllowDuplicates?multiText("각 룰렛 독립 추첨 · 중복 허용","Independent draws · duplicates allowed"):multiText("회차 내 중복 당첨 없음","No duplicate winners per round")))+'</p><button type="button" class="wa-icon-btn" id="wa-multi-copy" '+(!multiResults.length||spinning?"disabled":"")+'>'+multiText("결과 복사","Copy results")+'</button>':'');
   }
   function spinMulti() {
     if(spinning || multiCount<2 || multiCount>multiLimit()) return;
@@ -976,7 +976,7 @@
     for(let i=0;i<multiCount;i++){
       const chosen=remaining[pickWeightedIndex(remaining,false)];
       winners.push(chosen);
-      for(let j=remaining.length-1;j>=0;j--) if(multiKey(remaining[j])===multiKey(chosen)) remaining.splice(j,1);
+      if(!multiAllowDuplicates) for(let j=remaining.length-1;j>=0;j--) if(multiKey(remaining[j])===multiKey(chosen)) remaining.splice(j,1);
     }
     spinning=true; multiResults=[]; lastWinner=null;
     const btn=document.getElementById("wa-spin-btn"); btn.disabled=true; btn.textContent=t("spinning");
@@ -2280,6 +2280,8 @@
     const langSelect = document.getElementById("wa-lang-select");
     if (langSelect) langSelect.addEventListener("change", (ev) => updateLanguage(ev.target.value));
 
+    const duplicateSelect=document.getElementById("wa-multi-duplicates");
+    if(duplicateSelect)duplicateSelect.addEventListener("change",()=>{if(!spinning){multiAllowDuplicates=duplicateSelect.value==="allow";multiResults=[];render();}});
     const multiSelect=document.getElementById("wa-multi-count");
     if(multiSelect)multiSelect.addEventListener("change",()=>{if(!spinning){multiCount=Number(multiSelect.value);multiResults=[];render();}});
     const multiCopy=document.getElementById("wa-multi-copy");
