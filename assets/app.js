@@ -958,7 +958,59 @@
 
   // 항목별 weight(크기)를 반영해 부채꼴 각도를 계산. 순서는 entries 배열 순서와 동일.
   const {computeSlices,pickWeightedIndex}=window.FormwheelWeighted;
+
+  let multiCount = 1, multiResults = [];
+  function multiKey(e) { return String(e.label).trim().normalize("NFC"); }
+  function multiPool() { return entries.filter(e => !(settings.excludeMode && e.excluded)); }
+  function multiLimit() { return Math.min(20, new Set(multiPool().map(multiKey)).size); }
+  function multiText(ko,en) { return settings.language === "en" ? en : ko; }
+  function multiMarkup() {
+    const limit = multiLimit();
+    if (multiCount > Math.max(1,limit)) { multiCount = Math.max(1,limit); multiResults = []; }
+    return '<label style="display:block;margin:8px 0;">MULTI WHEEL · '+multiText("룰렛 개수","Wheel count")+' <select id="wa-multi-count" '+(spinning?"disabled":"")+'>'+Array.from({length:Math.max(1,limit)},(_,i)=>'<option value="'+(i+1)+'" '+(multiCount===i+1?"selected":"")+'>'+(i+1)+'</option>').join("")+'</select></label>'+
+      (multiCount>1?'<div id="wa-multi-grid" style="width:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr));gap:12px;">'+Array.from({length:multiCount},(_,i)=>'<div style="min-width:0;text-align:center"><div style="position:relative;aspect-ratio:1;overflow:hidden"><span aria-hidden="true" style="position:absolute;z-index:2;left:calc(50% - 8px);top:0;width:0;height:0;border-left:8px solid transparent;border-right:8px solid transparent;border-top:16px solid #e87920"></span><div data-multi-wheel="'+i+'" style="width:100%;height:100%">'+buildWheelSvg(multiPool().map((e,j)=>({...e,id:"multi-"+i+"-"+j})))+'</div></div><strong data-multi-result="'+i+'" style="overflow-wrap:anywhere">'+escapeHtml(multiResults[i]||("#"+(i+1)))+'</strong></div>').join("")+'</div><p role="status" id="wa-multi-status">'+multiText("회차 내 중복 당첨 없음","No duplicate winners per round")+'</p><button type="button" class="wa-icon-btn" id="wa-multi-copy" '+(!multiResults.length||spinning?"disabled":"")+'>'+multiText("결과 복사","Copy results")+'</button>':'');
+  }
+  function spinMulti() {
+    if(spinning || multiCount<2 || multiCount>multiLimit()) return;
+    const pool=multiPool(), slices=computeSlices(pool), remaining=pool.slice(), winners=[];
+    for(let i=0;i<multiCount;i++){
+      const chosen=remaining[pickWeightedIndex(remaining,false)];
+      winners.push(chosen);
+      for(let j=remaining.length-1;j>=0;j--) if(multiKey(remaining[j])===multiKey(chosen)) remaining.splice(j,1);
+    }
+    spinning=true; multiResults=[]; lastWinner=null;
+    const btn=document.getElementById("wa-spin-btn"); btn.disabled=true; btn.textContent=t("spinning");
+    const count=document.getElementById("wa-multi-count"), copy=document.getElementById("wa-multi-copy");
+    count.disabled=true; copy.disabled=true;
+    setInputsDisabled(true);
+    const locked=Array.from(root.querySelectorAll("button,input,select,textarea")).filter(el=>!el.disabled);
+    locked.forEach(el=>el.disabled=true);
+    const reduce=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let maxTime=0;
+    winners.forEach((winner,i)=>{
+      const el=root.querySelector('[data-multi-wheel="'+i+'"]'), label=root.querySelector('[data-multi-result="'+i+'"]');
+      const time=reduce?0:settings.duration*(0.85+Math.random()*0.3);
+      maxTime=Math.max(maxTime,time);
+      const angle=(360-slices[pool.indexOf(winner)].mid)%360;
+      el.style.transition="none"; el.style.transform="rotate(0deg)"; label.textContent="#"+(i+1);
+      void el.offsetWidth;
+      el.style.transition="transform "+time+"s cubic-bezier(0.16,1,0.3,1)";
+      el.style.transform="rotate("+((reduce?0:settings.rounds+Math.floor(Math.random()*2))*360+angle)+"deg)";
+      setTimeout(()=>{label.textContent=winner.label;},time*1000);
+    });
+    setTimeout(()=>{
+      multiResults=winners.map(e=>e.label);
+      if(settings.excludeMode){const keys=new Set(winners.map(multiKey));entries.forEach(e=>{if(keys.has(multiKey(e)))e.excluded=true;});saveEntries();}
+      winners.forEach(e=>recordHistory(e.label));
+      spinning=false; setInputsDisabled(false); locked.forEach(el=>el.disabled=false);
+      btn.disabled=multiLimit()<multiCount; btn.textContent=t("spinBtn"); count.disabled=false; copy.disabled=false;
+      playWinSound(settings.soundEffect);
+      const status=document.getElementById("wa-multi-status"); if(status)status.textContent=multiResults.join(" · ");
+    },maxTime*1000+100);
+  }
+
   function spin() {
+    if (multiCount > 1) return spinMulti();
     if (spinning || entries.length === 0) return;
     const activeIndices = entries
       .map((e, i) => i)
@@ -2170,7 +2222,8 @@
             '</div>' +
           '</div>' +
           '<div class="wa-panel wa-wheel-col">' +
-            '<div class="wa-wheel-holder">' +
+            multiMarkup() +
+            '<div class="wa-wheel-holder" '+(multiCount>1?'style="display:none"':'')+'>' +
               '<div class="wa-pointer"></div>' +
               (function () {
                 const wShape = wheelShapeStyle(settings.wheelShape || "circle");
@@ -2225,6 +2278,10 @@
     const langSelect = document.getElementById("wa-lang-select");
     if (langSelect) langSelect.addEventListener("change", (ev) => updateLanguage(ev.target.value));
 
+    const multiSelect=document.getElementById("wa-multi-count");
+    if(multiSelect)multiSelect.addEventListener("change",()=>{if(!spinning){multiCount=Number(multiSelect.value);multiResults=[];render();}});
+    const multiCopy=document.getElementById("wa-multi-copy");
+    if(multiCopy)multiCopy.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(multiResults.join("\n"));multiCopy.textContent=t("copied");}catch{document.getElementById("wa-multi-status").textContent=multiResults.join(" · ");}});
     const spinBtn = document.getElementById("wa-spin-btn");
     if (spinBtn) spinBtn.addEventListener("click", spin);
 
