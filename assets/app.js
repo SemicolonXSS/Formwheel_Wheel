@@ -768,7 +768,7 @@
   function updateWeight(id, raw) {
     const e = entries.find((x) => x.id === id);
     if (!e) return;
-    e.weight = clamp(Number(raw), WEIGHT_MIN, WEIGHT_MAX); patChanges=[];
+    e.weight = clamp(Number(raw), 0.000001, WEIGHT_MAX); patChanges=[];
     saveEntries();
     render();
   }
@@ -964,9 +964,9 @@
     const others=out.map((_,i)=>i).filter(i=>i!==winner);
     if(!others.length)return out;
     const up=mode==="plus";
-    const capacity=others.map(i=>Math.max(0,up?out[i]-1:10-out[i]));
+    const capacity=others.map(i=>Math.max(0,up?out[i]-0.000001:10-out[i]));
     const total=capacity.reduce((a,b)=>a+b,0);
-    const amount=Math.min(total,Math.max(0,up?10-out[winner]:out[winner]-1),out[winner]*rate/100);
+    const amount=Math.min(total,Math.max(0,up?10-out[winner]:out[winner]-0.000001),out[winner]*rate/100);
     if(!amount||!total)return out;
     out[winner]+=up?amount:-amount;
     others.forEach((i,j)=>out[i]+=(up?-1:1)*amount*capacity[j]/total);
@@ -978,7 +978,7 @@
     const disabled=spinning||multiCount!==1||settings.excludeMode;
     const total=entries.reduce((sum,e)=>sum+(Number(e.weight)||1),0);
     return '<div class="wa-settings-field"><label for="wa-pat-mode">PAT · '+multiText("확률 방식","Probability mode")+'</label><select class="wa-input" id="wa-pat-mode" '+(disabled?"disabled":"")+'>'+[["normal",multiText("일반 확률","Normal")],["minus","PAT −"],["plus","PAT +"]].map(([v,l])=>optionHtml(v,patMode,l)).join("")+'</select>'+
-    (patMode!=="normal"?'<label for="wa-pat-rate">'+multiText("배분율 (%)","Transfer rate (%)")+'</label><input class="wa-input" id="wa-pat-rate" type="number" min="0" max="100" step="1" value="'+patRate+'" '+(disabled?"disabled":"")+'><p class="wa-hint">'+multiText("가중치 1~10 범위에서 총합 보존 · 여유량에 비례해 배분","Conserves total weight within 1–10; capacity-proportional transfer")+'</p><div role="status">'+entries.map(e=>{const w=Number(e.weight)||1;const c=patChanges.find(x=>x.id===e.id&&x.after===w);return '<div>'+escapeHtml(e.label)+' · '+(c?c.before.toFixed(3)+' → ':'')+w.toFixed(3)+' · '+(100*w/total).toFixed(2)+'%</div>';}).join("")+'</div>':'')+
+    (patMode!=="normal"?'<label for="wa-pat-rate">'+multiText("배분율 (%)","Transfer rate (%)")+'</label><input class="wa-input" id="wa-pat-rate" type="number" min="0" max="100" step="1" value="'+patRate+'" '+(disabled?"disabled":"")+'><p class="wa-hint">'+multiText("가중치 0.000001~10 범위에서 총합 보존 · 여유량에 비례해 배분","Conserves total weight within 0.000001–10; capacity-proportional transfer")+'</p><div role="status">'+entries.map(e=>{const w=Number(e.weight)||1;const c=patChanges.find(x=>x.id===e.id&&x.after===w);return '<div>'+escapeHtml(e.label)+' · '+(c?c.before.toFixed(3)+' → ':'')+w.toFixed(3)+' · '+(100*w/total).toFixed(2)+'%</div>';}).join("")+'</div>':'')+
     (disabled&&!spinning?'<p class="wa-hint">'+multiText("PAT는 단일 룰렛 및 제외 모드 OFF에서만 적용됩니다.","PAT applies only to single wheels with exclusion off.")+'</p>':'')+'</div>';
   }
   let multiCount = 1, multiResults = [], multiAllowDuplicates = true;
@@ -1100,7 +1100,7 @@
       }
       if(patActive()){
         const before=entries.map(e=>Number(e.weight)||1);
-        if(before.every(w=>Number.isFinite(w)&&w>=1&&w<=10)){
+        if(before.every(w=>Number.isFinite(w)&&w>0&&w<=10)){
           const after=patTransfer(before,winnerIndex,patRate,patMode);
           patChanges=entries.map((e,i)=>({id:e.id,before:before[i],after:after[i]}));
           entries.forEach((e,i)=>e.weight=after[i]);
@@ -2762,7 +2762,7 @@
         '<input type="file" accept="image/*" id="wa-entry-image-input-' + e.id + '" style="display:none;" ' + (!canDecorate ? "disabled" : "") + '>' +
         imageControls +
         '<span class="wa-entry-text">' + escapeHtml(e.label) + '</span>' +
-        '<input type="number" class="wa-input wa-weight-input" id="wa-weight-' + e.id + '" min="' + WEIGHT_MIN + '" max="' + WEIGHT_MAX + '" step="any" value="' + (e.weight || 1) + '" title="' + escapeAttr(t("weightTitle")) + '" ' + (spinning ? "disabled" : "") + '>' +
+        '<input type="number" class="wa-input wa-weight-input" id="wa-weight-' + e.id + '" min="0.000001" max="' + WEIGHT_MAX + '" step="any" value="' + (e.weight || 1) + '" title="' + escapeAttr(t("weightTitle")) + '" ' + (spinning ? "disabled" : "") + '>' +
         '<span class="wa-entry-actions">' +
           '<button class="wa-icon-btn" id="wa-edit-' + e.id + '" ' + (spinning ? "disabled" : "") + '>' + t("editBtn") + '</button>' +
           '<button class="wa-icon-btn" id="wa-del-' + e.id + '" ' + (spinning ? "disabled" : "") + '>' + t("deleteBtn") + '</button>' +
@@ -2797,7 +2797,7 @@
       entries = nextEntries.map((entry, index) => ({
         id: 'formlive-' + index,
         label: String(entry.label || '').slice(0, 200),
-        weight: Math.min(1000000, Math.max(1, Number(entry.weight) || 1)),
+        weight: Math.min(1000000, Math.max(0.000001, Number(entry.weight) || 1)),
         excluded: false
       })).filter(entry => entry.label);
       lastWinner = null;
