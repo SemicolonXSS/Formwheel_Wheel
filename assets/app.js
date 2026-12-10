@@ -768,7 +768,7 @@
   function updateWeight(id, raw) {
     const e = entries.find((x) => x.id === id);
     if (!e) return;
-    e.weight = clamp(parseInt(raw, 10), WEIGHT_MIN, WEIGHT_MAX);
+    e.weight = clamp(Number(raw), WEIGHT_MIN, WEIGHT_MAX); patChanges=[];
     saveEntries();
     render();
   }
@@ -959,6 +959,28 @@
   // 항목별 weight(크기)를 반영해 부채꼴 각도를 계산. 순서는 entries 배열 순서와 동일.
   const {computeSlices,pickWeightedIndex}=window.FormwheelWeighted;
 
+  function patTransfer(weights, winner, rate, mode) {
+    const out=weights.slice();
+    const others=out.map((_,i)=>i).filter(i=>i!==winner);
+    if(!others.length)return out;
+    const up=mode==="plus";
+    const capacity=others.map(i=>Math.max(0,up?out[i]-1:10-out[i]));
+    const total=capacity.reduce((a,b)=>a+b,0);
+    const amount=Math.min(total,Math.max(0,up?10-out[winner]:out[winner]-1),out[winner]*rate/100);
+    if(!amount||!total)return out;
+    out[winner]+=up?amount:-amount;
+    others.forEach((i,j)=>out[i]+=(up?-1:1)*amount*capacity[j]/total);
+    return out;
+  }
+  let patMode="normal", patRate=40, patChanges=[];
+  function patActive(){return patMode!=="normal" && multiCount===1 && !settings.excludeMode;}
+  function patMarkup(){
+    const disabled=spinning||multiCount!==1||settings.excludeMode;
+    const total=entries.reduce((sum,e)=>sum+(Number(e.weight)||1),0);
+    return '<div class="wa-settings-field"><label for="wa-pat-mode">PAT · '+multiText("확률 방식","Probability mode")+'</label><select class="wa-input" id="wa-pat-mode" '+(disabled?"disabled":"")+'>'+[["normal",multiText("일반 확률","Normal")],["minus","PAT −"],["plus","PAT +"]].map(([v,l])=>optionHtml(v,patMode,l)).join("")+'</select>'+
+    (patMode!=="normal"?'<label for="wa-pat-rate">'+multiText("배분율 (%)","Transfer rate (%)")+'</label><input class="wa-input" id="wa-pat-rate" type="number" min="0" max="100" step="1" value="'+patRate+'" '+(disabled?"disabled":"")+'><p class="wa-hint">'+multiText("가중치 1~10 범위에서 총합 보존 · 여유량에 비례해 배분","Conserves total weight within 1–10; capacity-proportional transfer")+'</p><div role="status">'+entries.map(e=>{const w=Number(e.weight)||1;const c=patChanges.find(x=>x.id===e.id&&x.after===w);return '<div>'+escapeHtml(e.label)+' · '+(c?c.before.toFixed(3)+' → ':'')+w.toFixed(3)+' · '+(100*w/total).toFixed(2)+'%</div>';}).join("")+'</div>':'')+
+    (disabled&&!spinning?'<p class="wa-hint">'+multiText("PAT는 단일 룰렛 및 제외 모드 OFF에서만 적용됩니다.","PAT applies only to single wheels with exclusion off.")+'</p>':'')+'</div>';
+  }
   let multiCount = 1, multiResults = [], multiAllowDuplicates = true;
   let multiSeparate = false, multiLists = [], multiExcluded = new Set();
   function multiKey(e) { return String(e.label).trim().normalize("NFC"); }
@@ -1076,6 +1098,16 @@
         entries[winnerIndex].excluded = true;
         saveEntries();
       }
+      if(patActive()){
+        const before=entries.map(e=>Number(e.weight)||1);
+        if(before.every(w=>Number.isFinite(w)&&w>=1&&w<=10)){
+          const after=patTransfer(before,winnerIndex,patRate,patMode);
+          patChanges=entries.map((e,i)=>({id:e.id,before:before[i],after:after[i]}));
+          entries.forEach((e,i)=>e.weight=after[i]);
+          saveEntries();
+          currentRotation=(360-computeSlices(entries)[winnerIndex].mid)%360;
+        }
+      }
       recordHistory(lastWinner.label);
       playWinSound(settings.soundEffect);
       winnerModalOpen = true;
@@ -1090,7 +1122,7 @@
   }
 
   function setInputsDisabled(disabled) {
-    ["wa-duration-input", "wa-rounds-input", "wa-popup-style-select", "wa-popup-font-select", "wa-effect-select", "wa-clear-btn", "wa-add-btn", "wa-bg-type-select", "wa-bg-input", "wa-bg-image-input", "wa-border-color-input", "wa-border-width-input", "wa-slice-text-color-input", "wa-slice-border-color-input", "wa-wheel-shape-select", "wa-hub-input", "wa-hub-type-select", "wa-hub-shape-select", "wa-hub-image-input", "wa-glitch-color-0", "wa-glitch-color-1", "wa-glitch-color-2", "wa-glitch-color-3", "wa-preset-name-input", "wa-preset-save-btn", "wa-lang-select", "wa-neon-color-input", "wa-lightning-color-input", "wa-matrix-color-input", "wa-bubble-color-input", "wa-secret-code-input", "wa-secret-code-btn", "wa-exclude-mode-input", "wa-reset-excluded-btn", "wa-sound-effect-select", "wa-share-btn", "wa-clear-history-btn"].forEach((id) => {
+    ["wa-pat-mode", "wa-pat-rate", "wa-duration-input", "wa-rounds-input", "wa-popup-style-select", "wa-popup-font-select", "wa-effect-select", "wa-clear-btn", "wa-add-btn", "wa-bg-type-select", "wa-bg-input", "wa-bg-image-input", "wa-border-color-input", "wa-border-width-input", "wa-slice-text-color-input", "wa-slice-border-color-input", "wa-wheel-shape-select", "wa-hub-input", "wa-hub-type-select", "wa-hub-shape-select", "wa-hub-image-input", "wa-glitch-color-0", "wa-glitch-color-1", "wa-glitch-color-2", "wa-glitch-color-3", "wa-preset-name-input", "wa-preset-save-btn", "wa-lang-select", "wa-neon-color-input", "wa-lightning-color-input", "wa-matrix-color-input", "wa-bubble-color-input", "wa-secret-code-input", "wa-secret-code-btn", "wa-exclude-mode-input", "wa-reset-excluded-btn", "wa-sound-effect-select", "wa-share-btn", "wa-clear-history-btn"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.disabled = disabled;
     });
@@ -1976,7 +2008,7 @@
             '<div id="wa-form-slot"></div>' +
             '<div class="wa-settings-box">' +
               '<p class="wa-settings-title">' + t("rotationSettingsTitle") + '</p>' +
-              multiSettingsMarkup() +
+              multiSettingsMarkup() + patMarkup() +
               '<div class="wa-settings-row">' +
                 '<div class="wa-settings-field">' +
                   '<label for="wa-duration-input">' + t("durationLabel") + '</label>' +
@@ -2305,6 +2337,10 @@
     const langSelect = document.getElementById("wa-lang-select");
     if (langSelect) langSelect.addEventListener("change", (ev) => updateLanguage(ev.target.value));
 
+    const patSelect=document.getElementById("wa-pat-mode");
+    if(patSelect)patSelect.addEventListener("change",()=>{if(!spinning){patMode=patSelect.value;patChanges=[];render();}});
+    const patRateInput=document.getElementById("wa-pat-rate");
+    if(patRateInput)patRateInput.addEventListener("change",()=>{if(!spinning){patRate=clamp(Number(patRateInput.value),0,100);render();}});
     const contentSelect=document.getElementById("wa-multi-content");
     if(contentSelect)contentSelect.addEventListener("change",()=>{if(!spinning){multiSeparate=contentSelect.value==="separate";multiResults=[];render();}});
     root.querySelectorAll("[data-multi-list]").forEach(el=>el.addEventListener("input",()=>{
@@ -2726,7 +2762,7 @@
         '<input type="file" accept="image/*" id="wa-entry-image-input-' + e.id + '" style="display:none;" ' + (!canDecorate ? "disabled" : "") + '>' +
         imageControls +
         '<span class="wa-entry-text">' + escapeHtml(e.label) + '</span>' +
-        '<input type="number" class="wa-input wa-weight-input" id="wa-weight-' + e.id + '" min="' + WEIGHT_MIN + '" max="' + WEIGHT_MAX + '" step="1" value="' + (e.weight || 1) + '" title="' + escapeAttr(t("weightTitle")) + '" ' + (spinning ? "disabled" : "") + '>' +
+        '<input type="number" class="wa-input wa-weight-input" id="wa-weight-' + e.id + '" min="' + WEIGHT_MIN + '" max="' + WEIGHT_MAX + '" step="any" value="' + (e.weight || 1) + '" title="' + escapeAttr(t("weightTitle")) + '" ' + (spinning ? "disabled" : "") + '>' +
         '<span class="wa-entry-actions">' +
           '<button class="wa-icon-btn" id="wa-edit-' + e.id + '" ' + (spinning ? "disabled" : "") + '>' + t("editBtn") + '</button>' +
           '<button class="wa-icon-btn" id="wa-del-' + e.id + '" ' + (spinning ? "disabled" : "") + '>' + t("deleteBtn") + '</button>' +
