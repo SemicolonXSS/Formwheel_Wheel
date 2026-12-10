@@ -1122,7 +1122,7 @@
   }
 
   function setInputsDisabled(disabled) {
-    ["wa-pat-mode", "wa-pat-rate", "wa-duration-input", "wa-rounds-input", "wa-popup-style-select", "wa-popup-font-select", "wa-effect-select", "wa-clear-btn", "wa-add-btn", "wa-bg-type-select", "wa-bg-input", "wa-bg-image-input", "wa-border-color-input", "wa-border-width-input", "wa-slice-text-color-input", "wa-slice-border-color-input", "wa-wheel-shape-select", "wa-hub-input", "wa-hub-type-select", "wa-hub-shape-select", "wa-hub-image-input", "wa-glitch-color-0", "wa-glitch-color-1", "wa-glitch-color-2", "wa-glitch-color-3", "wa-preset-name-input", "wa-preset-save-btn", "wa-lang-select", "wa-neon-color-input", "wa-lightning-color-input", "wa-matrix-color-input", "wa-bubble-color-input", "wa-secret-code-input", "wa-secret-code-btn", "wa-exclude-mode-input", "wa-reset-excluded-btn", "wa-sound-effect-select", "wa-share-btn", "wa-clear-history-btn"].forEach((id) => {
+    ["wa-input-mode", "wa-range-0", "wa-range-1", "wa-range-2", "wa-pat-mode", "wa-pat-rate", "wa-duration-input", "wa-rounds-input", "wa-popup-style-select", "wa-popup-font-select", "wa-effect-select", "wa-clear-btn", "wa-add-btn", "wa-bg-type-select", "wa-bg-input", "wa-bg-image-input", "wa-border-color-input", "wa-border-width-input", "wa-slice-text-color-input", "wa-slice-border-color-input", "wa-wheel-shape-select", "wa-hub-input", "wa-hub-type-select", "wa-hub-shape-select", "wa-hub-image-input", "wa-glitch-color-0", "wa-glitch-color-1", "wa-glitch-color-2", "wa-glitch-color-3", "wa-preset-name-input", "wa-preset-save-btn", "wa-lang-select", "wa-neon-color-input", "wa-lightning-color-input", "wa-matrix-color-input", "wa-bubble-color-input", "wa-secret-code-input", "wa-secret-code-btn", "wa-exclude-mode-input", "wa-reset-excluded-btn", "wa-sound-effect-select", "wa-share-btn", "wa-clear-history-btn"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.disabled = disabled;
     });
@@ -2705,37 +2705,51 @@
     );
   }
 
+  function numberRange(start,end,exceptions) {
+    const integer=/^[+-]?\d+$/;
+    if(!integer.test(start.trim())||!integer.test(end.trim()))throw Error("range");
+    const p=Number(start),w=Number(end);
+    if(!Number.isSafeInteger(p)||!Number.isSafeInteger(w)||w<p||w-p>=1000)throw Error("range");
+    const tokens=exceptions.trim().split(/[\s,]+/).filter(Boolean);
+    if(tokens.some(v=>!integer.test(v)||!Number.isSafeInteger(Number(v))))throw Error("exceptions");
+    const excluded=new Set(tokens.map(Number));
+    return Array.from({length:w-p+1},(_,i)=>p+i).filter(n=>!excluded.has(n));
+  }
+  let inputMode="normal", rangeDraft=["1","20",""];
   function renderForm() {
-    const slot = document.getElementById("wa-form-slot");
-    if (!slot) return;
-    slot.innerHTML =
-      '<div class="wa-form-row" style="flex-direction:column;">' +
-        '<textarea class="wa-input" id="wa-new-input" rows="2" placeholder="' + escapeAttr(t("newInputPlaceholder")) + '" style="resize:vertical;" ' + (spinning ? "disabled" : "") + '></textarea>' +
-      '</div>' +
-      '<div class="wa-form-row">' +
-        '<button class="wa-btn wa-btn-primary" id="wa-add-btn" style="width:100%;" ' + (spinning ? "disabled" : "") + '>' + t("addBtn") + '</button>' +
-      '</div>' +
-      '<p class="wa-hint">' + t("addHint") + '</p>';
-
-    const addBtn = document.getElementById("wa-add-btn");
-    const box = document.getElementById("wa-new-input");
-
-    function doAdd() {
-      const labels = parseInputToLabels(box.value);
-      if (labels.length === 0) return;
-      labels.forEach((raw) => {
-        const { label, note, weight } = parseEntryFromRaw(raw);
-        entries.push({ id: uid(), label: label, note: note, weight: weight });
-      });
-      saveEntries();
-      box.value = "";
-      render();
+    const slot=document.getElementById("wa-form-slot");
+    if(!slot)return;
+    const disabled=spinning?"disabled":"";
+    const tr=multiText;
+    slot.innerHTML='<label for="wa-input-mode">'+tr("입력 방식","Input mode")+'</label><select class="wa-input" id="wa-input-mode" '+disabled+'>'+optionHtml("normal",inputMode,tr("일반 입력","Text input"))+optionHtml("number",inputMode,tr("숫자 입력","Number range"))+'</select>'+
+      (inputMode==="normal"?'<div class="wa-form-row" style="flex-direction:column"><textarea class="wa-input" id="wa-new-input" rows="2" placeholder="'+escapeAttr(t("newInputPlaceholder"))+'" '+disabled+'></textarea></div>':
+      '<div class="wa-form-row" style="flex-wrap:wrap">'+[tr("시작 숫자","Start"),tr("끝 숫자","End"),tr("예외 숫자 (쉼표 또는 공백)","Exceptions (comma or space)")].map((label,i)=>'<label style="flex:1;min-width:100px">'+label+'<input class="wa-input" style="width:100%;box-sizing:border-box" id="wa-range-'+i+'" type="text" value="'+escapeAttr(rangeDraft[i])+'" '+disabled+'></label>').join("")+'</div><p class="wa-hint" role="status" id="wa-range-preview"></p>')+
+      '<div class="wa-form-row"><button class="wa-btn wa-btn-primary" id="wa-add-btn" style="width:100%" '+disabled+'>'+t("addBtn")+'</button></div>'+
+      (inputMode==="normal"?'<p class="wa-hint">'+t("addHint")+'</p>':'');
+    const mode=document.getElementById("wa-input-mode"),btn=document.getElementById("wa-add-btn"),box=document.getElementById("wa-new-input");
+    mode.addEventListener("change",()=>{if(!spinning){inputMode=mode.value;renderForm();}});
+    function preview(){
+      try{
+        const nums=numberRange(...rangeDraft);
+        document.getElementById("wa-range-preview").textContent=tr("추가 ","Add ")+nums.length+tr("개 · 예외 "," · Excluded ")+(Number(rangeDraft[1])-Number(rangeDraft[0])+1-nums.length)+" · "+nums.slice(0,12).join(", ")+(nums.length>12?" …":"");
+        btn.disabled=spinning||!nums.length;
+      }catch{document.getElementById("wa-range-preview").textContent=tr("정수 범위와 예외를 확인하세요 (최대 1,000개).","Check integer range and exceptions (max 1,000).");btn.disabled=true;}
     }
-
-    addBtn.addEventListener("click", doAdd);
-    box.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) doAdd();
-    });
+    if(inputMode==="number"){
+      rangeDraft.forEach((_,i)=>document.getElementById("wa-range-"+i).addEventListener("input",ev=>{rangeDraft[i]=ev.target.value;preview();}));
+      preview();
+    }
+    function doAdd(){
+      if(spinning)return;
+      let items;
+      if(inputMode==="number"){try{items=numberRange(...rangeDraft).map(n=>({label:String(n),note:null,weight:1}));}catch{return;}}
+      else items=parseInputToLabels(box.value).map(parseEntryFromRaw);
+      if(!items.length)return;
+      items.forEach(item=>entries.push({id:uid(),...item}));
+      saveEntries();render();
+    }
+    btn.addEventListener("click",doAdd);
+    if(box)box.addEventListener("keydown",ev=>{if(ev.key==="Enter"&&(ev.metaKey||ev.ctrlKey))doAdd();});
   }
 
   function entryRowHtml(e, i) {
