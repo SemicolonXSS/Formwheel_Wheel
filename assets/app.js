@@ -1876,6 +1876,15 @@
     return shapeTag + ' fill="' + (settings.hubColor || DEFAULT_SETTINGS.hubColor) + '" stroke="#242338" stroke-width="4"/>';
   }
 
+  function wheelSectorPath(cx, cy, r, start, end) {
+    const point = angle => {
+      const rad=(angle-90)*Math.PI/180;
+      return (cx+r*Math.cos(rad))+","+(cy+r*Math.sin(rad));
+    };
+    const mid=(start+end)/2;
+    return "M "+cx+","+cy+" L "+point(start)+" A "+r+","+r+" 0 0 1 "+point(mid)+" A "+r+","+r+" 0 0 1 "+point(end)+" Z";
+  }
+
   function buildWheelSvg(entries) {
     const cx = 160, cy = 160, r = 150, textR = 100;
     const n = entries.length;
@@ -1909,18 +1918,9 @@
       slices.forEach((slice, i) => {
         const a1 = slice.start;
         const a2 = slice.end;
-        const a1r = (a1 - 90) * Math.PI / 180;
-        const a2r = (a2 - 90) * Math.PI / 180;
-        const x1 = (cx + r * Math.cos(a1r)).toFixed(2);
-        const y1 = (cy + r * Math.sin(a1r)).toFixed(2);
-        const x2 = (cx + r * Math.cos(a2r)).toFixed(2);
-        const y2 = (cy + r * Math.sin(a2r)).toFixed(2);
-        const largeArc = (a2 - a1) > 180 ? 1 : 0;
         const isExcluded = !!(settings.excludeMode && slice.entry.excluded);
         const color = isExcluded ? "#4B4864" : (slice.entry.color || PALETTE[i % PALETTE.length]);
-        const pathD =
-          'M ' + cx + ',' + cy + ' L ' + x1 + ',' + y1 +
-          ' A ' + r + ',' + r + ' 0 ' + largeArc + ' 1 ' + x2 + ',' + y2 + ' Z';
+        const pathD = wheelSectorPath(cx, cy, r, a1, a2);
         shapes += '<path d="' + pathD + '" fill="' + color + '" ' + (isExcluded ? 'fill-opacity="0.55" ' : '') + 'stroke="' + borderColor + '" stroke-width="1"/>';
         if (slice.entry.image && !isExcluded) {
           const clipId = "wa-slice-clip-" + slice.entry.id;
