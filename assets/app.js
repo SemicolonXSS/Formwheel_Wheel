@@ -2715,7 +2715,7 @@
     const excluded=new Set(tokens.map(Number));
     return Array.from({length:w-p+1},(_,i)=>p+i).filter(n=>!excluded.has(n));
   }
-  let inputMode="normal", rangeDraft=["1","20",""];
+  let inputMode="normal", rangeDraft=["1","20",""], addFeedback=0, addLockUntil=0;
   function renderForm() {
     const slot=document.getElementById("wa-form-slot");
     if(!slot)return;
@@ -2725,30 +2725,35 @@
       (inputMode==="normal"?'<div class="wa-form-row" style="flex-direction:column"><textarea class="wa-input" id="wa-new-input" rows="2" placeholder="'+escapeAttr(t("newInputPlaceholder"))+'" '+disabled+'></textarea></div>':
       '<div class="wa-form-row" style="flex-wrap:wrap">'+[tr("시작 숫자","Start"),tr("끝 숫자","End"),tr("예외 숫자 (쉼표 또는 공백)","Exceptions (comma or space)")].map((label,i)=>'<label style="flex:1;min-width:100px">'+label+'<input class="wa-input" style="width:100%;box-sizing:border-box" id="wa-range-'+i+'" type="text" value="'+escapeAttr(rangeDraft[i])+'" '+disabled+'></label>').join("")+'</div><p class="wa-hint" role="status" id="wa-range-preview"></p>')+
       '<div class="wa-form-row"><button class="wa-btn wa-btn-primary" id="wa-add-btn" style="width:100%" '+disabled+'>'+t("addBtn")+'</button></div>'+
-      (inputMode==="normal"?'<p class="wa-hint">'+t("addHint")+'</p>':'');
+      (inputMode==="normal"?'<p class="wa-hint">'+t("addHint")+'</p>':'')+'<p role="status" aria-live="polite" id="wa-add-feedback" style="font-weight:600;min-height:1.4em">'+(addFeedback?tr("✓ "+addFeedback+"개 추가 완료!","✓ Added "+addFeedback+" items!"):"")+'</p>';
     const mode=document.getElementById("wa-input-mode"),btn=document.getElementById("wa-add-btn"),box=document.getElementById("wa-new-input");
-    mode.addEventListener("change",()=>{if(!spinning){inputMode=mode.value;renderForm();}});
+    mode.addEventListener("change",()=>{if(!spinning){inputMode=mode.value;addFeedback=0;renderForm();}});
     function preview(){
       try{
         const nums=numberRange(...rangeDraft);
         document.getElementById("wa-range-preview").textContent=tr("추가 ","Add ")+nums.length+tr("개 · 예외 "," · Excluded ")+(Number(rangeDraft[1])-Number(rangeDraft[0])+1-nums.length)+" · "+nums.slice(0,12).join(", ")+(nums.length>12?" …":"");
-        btn.disabled=spinning||!nums.length;
+        btn.disabled=spinning||!nums.length||Date.now()<addLockUntil;
       }catch{document.getElementById("wa-range-preview").textContent=tr("정수 범위와 예외를 확인하세요 (최대 1,000개).","Check integer range and exceptions (max 1,000).");btn.disabled=true;}
     }
     if(inputMode==="number"){
-      rangeDraft.forEach((_,i)=>document.getElementById("wa-range-"+i).addEventListener("input",ev=>{rangeDraft[i]=ev.target.value;preview();}));
+      rangeDraft.forEach((_,i)=>document.getElementById("wa-range-"+i).addEventListener("input",ev=>{rangeDraft[i]=ev.target.value;addFeedback=0;document.getElementById("wa-add-feedback").textContent="";preview();}));
       preview();
     }
     function doAdd(){
-      if(spinning)return;
+      if(spinning||Date.now()<addLockUntil)return;
       let items;
       if(inputMode==="number"){try{items=numberRange(...rangeDraft).map(n=>({label:String(n),note:null,weight:1}));}catch{return;}}
       else items=parseInputToLabels(box.value).map(parseEntryFromRaw);
       if(!items.length)return;
       items.forEach(item=>entries.push({id:uid(),...item}));
+      addFeedback=items.length;addLockUntil=Date.now()+1200;
+      if(inputMode==="number")rangeDraft=["","",""];
       saveEntries();render();
+      setTimeout(()=>{const current=document.getElementById("wa-add-btn");if(current&&!spinning){if(inputMode==="normal")current.disabled=false;else {try{current.disabled=!numberRange(...rangeDraft).length;}catch{current.disabled=true;}}}},1250);
     }
+    if(Date.now()<addLockUntil)btn.disabled=true;
     btn.addEventListener("click",doAdd);
+    if(box)box.addEventListener("input",()=>{addFeedback=0;document.getElementById("wa-add-feedback").textContent="";});
     if(box)box.addEventListener("keydown",ev=>{if(ev.key==="Enter"&&(ev.metaKey||ev.ctrlKey))doAdd();});
   }
 
