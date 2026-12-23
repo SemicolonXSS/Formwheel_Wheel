@@ -20,6 +20,7 @@
     active = false;
     if (retryTimer) clearTimeout(retryTimer);
     if (query && handler) query.off('value', handler);
+    query = null;
     stop.disabled = true;
     status.textContent = '실시간 연동이 종료됐어요. 현재 돌림판은 그대로 유지됩니다.';
   }
@@ -27,8 +28,7 @@
   window.addEventListener('pagehide', detach, { once: true });
   function entriesFromSnapshot(data) {
     const groups = new Map();
-    Object.entries(data || {}).forEach(([key, response]) => {
-      if (!key.startsWith('frm:' + formId + ':resp:')) return;
+    Object.values(data || {}).forEach(response => {
       const value = response && response.answers && response.answers[questionIndex];
       if (typeof value !== 'string') return;
       const label = value.trim().replace(/\s+/g, ' ').slice(0, 200);
@@ -54,7 +54,7 @@
     panel.remove();
     return;
   }
-  if (typeof firebase === 'undefined' || typeof firebase.database !== 'function') {
+  if (typeof firebase === 'undefined' || typeof firebase.database !== 'function' || typeof firebase.auth !== 'function') {
     status.textContent = 'Firebase를 불러오지 못했어요. 연결을 확인해주세요.';
     return;
   }
@@ -66,30 +66,44 @@
       projectId: 'formwheel',
       appId: '1:431583088241:web:74e0e34ea1e3e1170c55d0'
     };
-    const app = firebase.apps.find(item => item.name === 'formwheel-live') ||
-      firebase.initializeApp(config, 'formwheel-live');
+    // Form에서 로그인한 상태를 이어받으려면 기본 앱을 사용해야 합니다.
+    const app = firebase.apps.find(item => item.name === '[DEFAULT]') || firebase.initializeApp(config);
     const db = app.database();
-    db.ref('data/frm:' + formId + ':meta').once('value').then(snap => {
+    const auth = app.auth();
+    const stopAuth = auth.onAuthStateChanged(user => {
+      stopAuth();
       if (!active) return;
-      const form = snap.val();
-      if (!form || !Array.isArray(form.questions) || !form.questions[questionIndex] ||
-          form.questions[questionIndex].type !== 'text') {
-        status.textContent = '유효한 주관식 설문을 찾지 못했어요.';
-        detach();
+      if (!user) {
+        status.textContent = '설문을 게시한 브라우저에서 Form의 “응답 보기”를 통해 열어주세요.';
         return;
       }
-      const prefix = 'frm:' + formId + ':resp:';
-      query = db.ref('data').orderByKey().startAt(prefix).endAt(prefix + '\uf8ff');
-      handler = snapshot => {
+      const base = 'formwheelV2/forms/' + formId;
+      db.ref(base + '/public').once('value').then(snap => {
         if (!active) return;
-        pending = entriesFromSnapshot(snapshot.val());
-        apply();
-      };
-      query.on('value', handler, err => {
-        status.textContent = '실시간 응답을 읽을 수 없어요: ' + (err.code || '권한/연결 오류');
+        const form = snap.val();
+        if (!form || !Array.isArray(form.questions) || !form.questions[questionIndex] ||
+            form.questions[questionIndex].type !== 'text') {
+          detach();
+          status.textContent = '유효한 주관식 설문을 찾지 못했어요.';
+          return;
+        }
+        if (form.owner !== user.uid) {
+          detach();
+          status.textContent = '설문을 게시한 사람만 응답을 연동할 수 있어요.';
+          return;
+        }
+        query = db.ref(base + '/responses');
+        handler = snapshot => {
+          if (!active) return;
+          pending = entriesFromSnapshot(snapshot.val());
+          apply();
+        };
+        query.on('value', handler, err => {
+          status.textContent = '실시간 응답을 읽을 수 없어요: ' + (err.code || '권한/연결 오류');
+        });
+      }).catch(err => {
+        status.textContent = '설문을 불러오지 못했어요: ' + (err.code || '연결 오류');
       });
-    }).catch(err => {
-      status.textContent = '설문을 불러오지 못했어요: ' + (err.code || '연결 오류');
     });
   } catch (err) { status.textContent = '실시간 연결 초기화 실패'; }
 })();
