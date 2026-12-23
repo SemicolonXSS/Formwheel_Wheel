@@ -29,8 +29,9 @@
 <script type="module" src="./assets/formwheel-id.js"></script>
 
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="./assets/form-live.js"></script>
+<script src="./assets/form-live.js?v=20261223"></script>
 <script src="./assets/app-2.js"></script>
 
 
@@ -65,5 +66,3 @@ document.addEventListener('keydown',e=>{if(e.altKey||e.ctrlKey||e.metaKey||e.isC
 <script id="fw-winter-gift-2026">(()=>{'use strict';const now=Date.now(),end=Date.parse('2026-12-28T00:00:00+09:00');if(now<Date.parse('2026-12-24T00:00:00+09:00')||now>=end)return;const gift=document.createElement('a');gift.href='https://semicolonxss.github.io/Formwheel/?winterGift=Wheel';gift.textContent='🎁';gift.setAttribute('aria-label','겨울 축제 선물 수집');gift.style.cssText='display:inline-block;font-size:22px;margin:14px;padding:8px;text-decoration:none';document.body.append(gift);const w=document.createElement('section');w.style.cssText='margin:12px auto;max-width:640px;padding:16px;background:#153b50;color:white;border-radius:14px;text-align:center';const h=document.createElement('h2');h.textContent='🎡 CHRISTMAS WHEEL';h.style.color='white';const b=document.createElement('button');b.textContent='겨울 게임 랜덤 추천';const o=document.createElement('p');o.style.color='white';const choices=['Reflex','Maze','Clicker','Quiz','Paint'];b.onclick=()=>{const n=choices[Math.floor(Math.random()*choices.length)];o.replaceChildren();const a=document.createElement('a');a.href='https://semicolonxss.github.io/Formwheel_'+n+'/';a.textContent=n+' 플레이하기';a.style.color='#fff';o.append(a)};w.append(h,b,o);document.body.prepend(w);setTimeout(()=>{gift.remove();w.remove();},end-now)})();</script>
 </body>
 </html>
-
-
