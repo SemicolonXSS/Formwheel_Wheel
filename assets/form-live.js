@@ -26,19 +26,27 @@
   }
   stop.addEventListener('click', detach);
   window.addEventListener('pagehide', detach, { once: true });
-  function entriesFromSnapshot(data) {
-    const groups = new Map();
-    Object.values(data || {}).forEach(response => {
+  function collectResponseEntries(question, questionIndex, responses) {
+    const counts = new Map();
+    const isCheckbox = question.type === 'checkbox';
+    const allowed = question.type === 'text' ? null : new Set(question.choices || []);
+    for (const response of Object.values(responses || {})) {
       const value = response && response.answers && response.answers[questionIndex];
-      if (typeof value !== 'string') return;
-      const label = value.trim().replace(/\s+/g, ' ').slice(0, 200);
-      if (!label) return;
-      const lower = label.toLocaleLowerCase();
-      const record = groups.get(lower);
-      if (record) record.weight = Math.min(1000000, record.weight + 1);
-      else groups.set(lower, { label, weight: 1 });
-    });
-    return Array.from(groups.values());
+      const answers = isCheckbox
+        ? (Array.isArray(value) ? value : [])
+        : (typeof value === 'string' ? [value] : []);
+      const seen = new Set();
+      for (const answer of answers) {
+        if (typeof answer !== 'string' || (allowed && !allowed.has(answer))) continue;
+        const key = allowed ? answer : answer.trim();
+        if (!key.trim() || seen.has(key)) continue;
+        seen.add(key);
+        const record = counts.get(key);
+        if (record) record.weight = Math.min(1000000, record.weight + 1);
+        else counts.set(key, { label: key.slice(0, 200), weight: 1 });
+      }
+    }
+    return Array.from(counts.values());
   }
   function apply() {
     if (!active || !pending) return;
@@ -47,7 +55,9 @@
       return;
     }
     const answerCount = pending.reduce((n, item) => n + item.weight, 0);
-    status.textContent = '● Form 실시간 연결됨 · ' + pending.length + '개 항목 / ' + answerCount + '개 응답';
+    status.textContent = pending.length
+      ? '● Form 실시간 연결됨 · ' + pending.length + '개 항목 / ' + answerCount + '개 답변'
+      : '● Form 실시간 연결됨 · 아직 제출된 답변이 없어요.';
     pending = null;
   }
   if (!window.confirm('Form의 새 응답으로 돌림판을 실시간 동기화할까요? 현재 Wheel 항목이 교체됩니다.')) {
@@ -82,9 +92,9 @@
         if (!active) return;
         const form = snap.val();
         if (!form || !Array.isArray(form.questions) || !form.questions[questionIndex] ||
-            form.questions[questionIndex].type !== 'text') {
+            !['text', 'choice', 'checkbox'].includes(form.questions[questionIndex].type)) {
           detach();
-          status.textContent = '유효한 주관식 설문을 찾지 못했어요.';
+          status.textContent = '유효한 설문 질문을 찾지 못했어요.';
           return;
         }
         if (form.owner !== user.uid) {
@@ -95,7 +105,7 @@
         query = db.ref(base + '/responses');
         handler = snapshot => {
           if (!active) return;
-          pending = entriesFromSnapshot(snapshot.val());
+          pending = collectResponseEntries(form.questions[questionIndex], questionIndex, snapshot.val());
           apply();
         };
         query.on('value', handler, err => {
