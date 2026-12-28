@@ -1,0 +1,14 @@
+/* 2026-12 · Project-specific visual refresh. No logic, records or authentication changes. */
+/* Controls and backdrop are independent of the saved wheel canvas/background. */
+#wheel-app .wa-wrap{max-width:1120px}
+#wheel-app .wa-grid{gap:clamp(14px,3vw,28px);grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+#wheel-app .wa-panel{border:1px solid #d9e5e1 !important;border-radius:22px !important;box-shadow:0 16px 35px #16463c12 !important;padding:clamp(16px,2.7vw,27px);min-width:0}
+#wheel-app .wa-brand{flex-wrap:wrap;gap:10px}.wa-title{font-family:system-ui,sans-serif;font-size:clamp(24px,4vw,36px);font-weight:850;letter-spacing:-.045em}
+#wheel-app .wa-brand-tag{color:#105b50;background:#e3f5ee;border-color:#c9e7dc;padding:5px 11px;font-weight:700}
+#wheel-app .wa-panel .wa-entry{border-radius:12px;background:#f8fcfa !important;border-color:#dfeae6 !important;gap:8px;min-width:0}
+#wheel-app .wa-panel .wa-entry-text{background:transparent!important}
+#wheel-app .wa-btn-primary,#wheel-app .wa-spin-btn{background:#087b69;color:white;border:1px solid #087b69;min-height:44px;box-shadow:0 5px 14px #087b691a}
+#wheel-app .wa-panel h2{font-size:15px;font-weight:800}
+#wheel-app .wa-input:focus{border-color:#087b69!important;outline-offset:2px}
+#wheel-app .wa-form-row>*{min-width:0}
+@media(max-width:720px){#wheel-app .wa-grid{grid-template-columns:minmax(0,1fr)}body{padding:14px 10px 40px}#wheel-app .wa-panel{padding:14px}#wheel-app .wa-form-row{flex-wrap:wrap}#wheel-app .wa-form-row .wa-input{flex:1 1 110px}}

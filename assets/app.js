@@ -9,7 +9,7 @@
   const HISTORY_KEY = "formwheel-history";
   const DEFAULT_SETTINGS = {
     duration: 5.6, rounds: 7, popupStyle: "gold", popupFont: "default", effect: "confetti",
-    background: "#F7F8FC", backgroundType: "color", backgroundImage: null,
+    background: "#FCF8ED", backgroundType: "color", backgroundImage: null,
     hubType: "color", hubColor: "#E5EAF3", hubImage: null,
     hubShape: "circle", wheelShape: "circle",
     wheelBorderColor: "#D5DAE5", wheelBorderWidth: 6,
