@@ -9,7 +9,11 @@ await page.goto(origin+'/index.html?utm_source=chatgpt');
 await page.locator("#wheel-app .wa-panel").first().waitFor({state:'visible'});
 await page.locator("#wa-new-input").first().waitFor({state:'visible'});await page.locator("#wa-add-btn").first().waitFor({state:'visible'});
 assert.equal(await page.evaluate(()=>{const s=[...document.styleSheets].find(s=>s.href?.includes('design-refresh.css'));return Boolean(s&&s.cssRules.length)}),true,'new design stylesheet failed to load');
+
+const workbench=await page.evaluate(()=>{const first=document.querySelector('.wa-grid>.wa-panel'), wheel=document.querySelector('.wa-wheel-holder'), list=document.getElementById('wa-list'),firstSettings=document.querySelector('.wa-grid>.wa-panel:not(.wa-wheel-col) .wa-settings-box');return {first:first.classList.contains('wa-wheel-col'),y:wheel.getBoundingClientRect().top,shape:Math.abs(wheel.clientWidth-wheel.clientHeight),listBefore:!!(list.compareDocumentPosition(firstSettings)&Node.DOCUMENT_POSITION_FOLLOWING)};});
+assert.ok(workbench.first&&workbench.listBefore,'wheel and entry list before settings in DOM'); assert.ok(workbench.y<700&&workbench.shape<=2,'wheel visible and not squashed');
+await page.click('#wa-edit-jump');assert.equal(await page.evaluate(()=>document.activeElement.id),'wa-new-input','mobile item entry shortcut focuses actual input');
 const metrics=await page.evaluate(()=>{const sheet=[...document.styleSheets].find(s=>s.href?.includes('design-refresh.css'));const after=document.documentElement.scrollWidth;sheet.disabled=true;const before=document.documentElement.scrollWidth;sheet.disabled=false;return {after,before,width:innerWidth};});
 assert.ok(metrics.after<=Math.max(metrics.before,metrics.width)+1,'new design must not increase horizontal overflow '+JSON.stringify(metrics));
-await page.fill('#wa-new-input','테스트 A\n테스트 B'); await page.click('#wa-add-btn'); await page.locator('.wa-entry').first().waitFor(); assert.ok(await page.locator('.wa-entry').count()>=2);
+await page.fill('#wa-new-input','테스트 A\n테스트 B'); await page.click('#wa-add-btn'); await page.locator('.wa-entry').first().waitFor(); assert.ok(await page.locator('.wa-entry').count()>=2);assert.ok(await page.locator('#wa-spin-btn').isEnabled());
 await ctx.close();console.log('PASS actual index entry '+width+'px; design loaded, primary controls reachable, local-only interaction, no additional overflow');}}finally{await browser?.close();await new Promise(r=>server.close(r))}})().catch(e=>{console.error(e);process.exitCode=1});

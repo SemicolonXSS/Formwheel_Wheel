@@ -1993,8 +1993,45 @@
               '<button class="wa-icon-btn" id="wa-logout-btn">' + t("logout") + '</button>'
             : '<button class="wa-icon-btn" id="wa-open-login">Formwheel ID 로그인</button>') +
         '</div>' +
-        '<p class="wa-sub">' + t("subtitle") + '</p>' +
+        '<details class="wa-help"><summary>' + ((settings.language || 'ko') === 'en' ? 'Item input guide' : '항목 입력 방법') + '</summary><p class="wa-sub">' + t("subtitle") + '</p></details>' +
         '<div class="wa-grid">' +
+          '<div class="wa-panel wa-wheel-col">' +
+            multiMarkup() +
+            '<div class="wa-wheel-holder" '+(multiCount>1?'style="display:none"':'')+'>' +
+              '<div class="wa-pointer"></div>' +
+              (function () {
+                const wShape = wheelShapeStyle(settings.wheelShape || "circle");
+                return '<div class="wa-wheel" id="wa-wheel-el" style="border-width:' + (settings.wheelBorderWidth != null ? settings.wheelBorderWidth : DEFAULT_SETTINGS.wheelBorderWidth) + 'px;border-color:' + (settings.wheelBorderColor || DEFAULT_SETTINGS.wheelBorderColor) + ';border-radius:' + wShape.borderRadius + ';clip-path:' + wShape.clipPath + ';">' + buildWheelSvg(entries) + '</div>';
+              })() +
+            '</div>' +
+            '<button class="wa-spin-btn" id="wa-spin-btn" ' + (spinning || (multiCount>1 ? !multiReady() : n===0||activeCount===0) ? "disabled" : "") + '>' +
+              (spinning ? t("spinning") : t("spinBtn")) +
+            '</button>' +
+            '<button class="wa-btn wa-edit-jump" id="wa-edit-jump" type="button" ' + (spinning ? "disabled" : "") + '>' + ((settings.language || "ko") === "en" ? "Edit items ↓" : "항목 추가 · 편집 ↓") + '</button>' +
+            '<div class="wa-winner">' +
+              (lastWinner && !spinning && !winnerModalOpen
+                ? '<div class="wa-win-label">' + t("recentWinnerLabel") + '</div><div class="wa-win-text">' + escapeHtml(lastWinner.label) + '</div>'
+                : '') +
+            '</div>' +
+            '<div class="wa-settings-box" style="width:100%;margin-top:10px;">' +
+              '<div class="wa-panel-header" style="margin-bottom:8px;">' +
+                '<h2>' + t("historyTitle") + '</h2>' +
+                (history.length > 0
+                  ? '<button class="wa-icon-btn" id="wa-clear-history-btn">' + t("clearHistoryBtn") + '</button>'
+                  : '') +
+              '</div>' +
+              (history.length === 0
+                ? '<p class="wa-hint" style="margin:0;">' + t("historyEmpty") + '</p>'
+                : '<div class="wa-list" style="max-height:150px;">' +
+                    history.slice(0, 12).map((h) => (
+                      '<div class="wa-entry" style="padding:6px 10px;">' +
+                        '<span class="wa-entry-text" style="font-weight:600;">' + escapeHtml(h.label) + '</span>' +
+                        '<span style="font-size:11px;color:var(--muted);flex:none;">' + new Date(h.ts).toLocaleTimeString() + '</span>' +
+                      '</div>'
+                    )).join("") +
+                  '</div>') +
+            '</div>' +
+          '</div>' +
           '<div class="wa-panel">' +
             '<div class="wa-panel-header">' +
               '<h2>' + t("itemListTitle")(n) + '</h2>' +
@@ -2006,7 +2043,11 @@
               '</div>' +
             '</div>' +
             '<div id="wa-form-slot"></div>' +
-            '<div class="wa-settings-box">' +
+            '<div class="wa-list" id="wa-list">' +
+              (n === 0
+                ? '<div class="wa-empty">' + t("noEntriesYet") + '</div>'
+                : entries.map((e, i) => entryRowHtml(e, i)).join("")) +
+              '<div class="wa-settings-box">' +
               '<p class="wa-settings-title">' + t("rotationSettingsTitle") + '</p>' +
               multiSettingsMarkup() + patMarkup() +
               '<div class="wa-settings-row">' +
@@ -2274,47 +2315,7 @@
                 ? '<div class="wa-list" style="max-height:170px;">' + userPresets.map((p) => presetRowHtml(p)).join("") + '</div>'
                 : '<p class="wa-hint" style="margin:2px 0 0;">' + t("noPresetsYet") + '</p>') +
             '</div>' +
-            '<div class="wa-list" id="wa-list">' +
-              (n === 0
-                ? '<div class="wa-empty">' + t("noEntriesYet") + '</div>'
-                : entries.map((e, i) => entryRowHtml(e, i)).join("")) +
-            '</div>' +
           '</div>' +
-          '<div class="wa-panel wa-wheel-col">' +
-            multiMarkup() +
-            '<div class="wa-wheel-holder" '+(multiCount>1?'style="display:none"':'')+'>' +
-              '<div class="wa-pointer"></div>' +
-              (function () {
-                const wShape = wheelShapeStyle(settings.wheelShape || "circle");
-                return '<div class="wa-wheel" id="wa-wheel-el" style="border-width:' + (settings.wheelBorderWidth != null ? settings.wheelBorderWidth : DEFAULT_SETTINGS.wheelBorderWidth) + 'px;border-color:' + (settings.wheelBorderColor || DEFAULT_SETTINGS.wheelBorderColor) + ';border-radius:' + wShape.borderRadius + ';clip-path:' + wShape.clipPath + ';">' + buildWheelSvg(entries) + '</div>';
-              })() +
-            '</div>' +
-            '<button class="wa-spin-btn" id="wa-spin-btn" ' + (spinning || (multiCount>1 ? !multiReady() : n===0||activeCount===0) ? "disabled" : "") + '>' +
-              (spinning ? t("spinning") : t("spinBtn")) +
-            '</button>' +
-            '<div class="wa-winner">' +
-              (lastWinner && !spinning && !winnerModalOpen
-                ? '<div class="wa-win-label">' + t("recentWinnerLabel") + '</div><div class="wa-win-text">' + escapeHtml(lastWinner.label) + '</div>'
-                : '') +
-            '</div>' +
-            '<div class="wa-settings-box" style="width:100%;margin-top:10px;">' +
-              '<div class="wa-panel-header" style="margin-bottom:8px;">' +
-                '<h2>' + t("historyTitle") + '</h2>' +
-                (history.length > 0
-                  ? '<button class="wa-icon-btn" id="wa-clear-history-btn">' + t("clearHistoryBtn") + '</button>'
-                  : '') +
-              '</div>' +
-              (history.length === 0
-                ? '<p class="wa-hint" style="margin:0;">' + t("historyEmpty") + '</p>'
-                : '<div class="wa-list" style="max-height:150px;">' +
-                    history.slice(0, 12).map((h) => (
-                      '<div class="wa-entry" style="padding:6px 10px;">' +
-                        '<span class="wa-entry-text" style="font-weight:600;">' + escapeHtml(h.label) + '</span>' +
-                        '<span style="font-size:11px;color:var(--muted);flex:none;">' + new Date(h.ts).toLocaleTimeString() + '</span>' +
-                      '</div>'
-                    )).join("") +
-                  '</div>') +
-            '</div>' +
           '</div>' +
         '</div>' +
         '<div class="wa-footer">' + t("footerText") + '</div>' +
@@ -2333,6 +2334,11 @@
     }
 
     renderForm();
+    const editJump=document.getElementById("wa-edit-jump");
+    if(editJump)editJump.addEventListener("click",()=>{
+      const target=document.getElementById("wa-new-input")||document.getElementById("wa-range-0")||document.getElementById("wa-input-mode");
+      if(target&&!target.disabled){target.focus({preventScroll:true});target.scrollIntoView({block:"center"});}
+    });
 
     const langSelect = document.getElementById("wa-lang-select");
     if (langSelect) langSelect.addEventListener("change", (ev) => updateLanguage(ev.target.value));

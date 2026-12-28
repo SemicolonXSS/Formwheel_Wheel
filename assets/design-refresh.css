@@ -12,3 +12,26 @@
 #wheel-app .wa-input:focus{border-color:#087b69!important;outline-offset:2px}
 #wheel-app .wa-form-row>*{min-width:0}
 @media(max-width:720px){#wheel-app .wa-grid{grid-template-columns:minmax(0,1fr)}body{padding:14px 10px 40px}#wheel-app .wa-panel{padding:14px}#wheel-app .wa-form-row{flex-wrap:wrap}#wheel-app .wa-form-row .wa-input{flex:1 1 110px}}
+
+/* Keep the outcome and controls visible before the growing settings list. */
+#wheel-app .wa-grid{align-items:start}
+#wheel-app .wa-panel-header{align-items:center;gap:10px;flex-wrap:wrap}
+#wheel-app .wa-panel-header>div{flex:1 1 100%;display:flex!important;flex-wrap:wrap;gap:4px!important}
+#wheel-app .wa-panel-header>div .wa-icon-btn{flex:1 1 72px;min-width:0;min-height:34px;word-break:keep-all}
+#wheel-app .wa-panel-header h2{font-size:18px;letter-spacing:-.025em}
+#wheel-app .wa-help{border:1px solid #d9e5e1;border-radius:12px;padding:9px 13px;margin:0 0 16px;background:#fffdf7;color:#31554f}
+#wheel-app .wa-help summary{font-size:13px;font-weight:750;cursor:pointer;min-height:24px}
+#wheel-app .wa-help .wa-sub{margin:8px 0 0;line-height:1.65}
+#wheel-app .wa-panel .wa-list#wa-list{margin:12px 0 18px}
+#wheel-app .wa-wheel-col{position:sticky;top:16px;align-self:start;padding-top:clamp(18px,3vw,32px)}
+#wheel-app .wa-wheel-holder{width:min(100%,380px);height:auto;aspect-ratio:1;margin:8px auto 22px}
+#wheel-app .wa-spin-btn{width:min(100%,340px);min-height:52px;font-size:17px;font-weight:850}
+#wheel-app .wa-settings-box{border-radius:14px;padding:14px;margin:12px 0}
+#wheel-app .wa-settings-title{font-size:13px;font-weight:800;letter-spacing:.01em}
+#wheel-app .wa-form-row .wa-btn{min-height:44px}
+@media(max-width:720px){#wheel-app .wa-grid{grid-template-columns:minmax(0,1fr);gap:12px}#wheel-app .wa-wheel-col{position:static;padding:16px}#wheel-app .wa-wheel-holder{width:min(100%,290px);margin:6px auto 18px}#wheel-app .wa-panel-header>div .wa-icon-btn{min-height:40px}#wheel-app .wa-grid>.wa-panel:not(.wa-wheel-col){padding:14px}}
+/* Equipped global themes keep their renderer; exclude the new help surface. */
+body[data-fw-global-theme] #wheel-app .wa-help{background:var(--fw-theme-surface);color:var(--fw-theme-text);border-color:var(--fw-theme-accent)}
+
+#wheel-app .wa-edit-jump{width:min(100%,340px);min-height:44px;font-weight:750;margin-top:8px}
+#wheel-app .wa-edit-jump:focus-visible{outline-offset:3px}
